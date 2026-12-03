@@ -123,7 +123,14 @@ export async function searchAll(queries: string[], filters: SearchFilters): Prom
 
   // Merge in adapter order so the most authoritative metadata wins.
   const lists = active.flatMap((a) => listsBySource.get(a.id) ?? []);
-  let papers = mergePapers(lists);
+  // Keep every record inside the limits the other routes accept (some physics papers list 1000+ authors).
+  let papers = mergePapers(lists).map((p) => ({
+    ...p,
+    title: p.title.slice(0, 1000),
+    authors: p.authors.slice(0, 100).map((a) => a.slice(0, 200)),
+    abstract: p.abstract?.slice(0, 12_000),
+    venue: p.venue?.slice(0, 500),
+  }));
   if (filters.openAccessOnly) papers = papers.filter((p) => p.isOpenAccess);
   if (filters.yearFrom) papers = papers.filter((p) => !p.year || p.year >= filters.yearFrom!);
   if (filters.yearTo) papers = papers.filter((p) => !p.year || p.year <= filters.yearTo!);

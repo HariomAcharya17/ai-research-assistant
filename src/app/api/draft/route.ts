@@ -21,7 +21,7 @@ export async function POST(req: Request) {
     async ({ text }) => {
       // Title, abstract and introduction carry the idea; later sections add little.
       const head = text.slice(0, 9000);
-      if (!aiConfigured()) {
+      const heuristic = () => {
         // Without AI: title from the opening lines, idea from the abstract when one is marked.
         const lines = text.split("\n").map((l) => l.trim()).filter((l) => l.length > 3);
         let title = lines.find((l) => l.length > 15) ?? "Uploaded draft";
@@ -32,19 +32,25 @@ export async function POST(req: Request) {
         const abs = /\babstract\b[\s.:—-]*/i.exec(head);
         const idea = (abs ? head.slice(abs.index + abs[0].length) : head).slice(0, 1500);
         return { title, idea: `${title}. ${idea}`, keywords: keywords(idea, 10), ai: false };
+      };
+      if (!aiConfigured()) return heuristic();
+      try {
+        const out = await aiJSON({
+          tier: "fast",
+          name: "draft_idea",
+          schema: Out,
+          maxTokens: 700,
+          system:
+            "Read the start of a draft research paper. Return its working title, a 3-5 sentence description of the research " +
+            "idea (problem, approach, setting) written as the author would describe it, and up to 10 key technical terms. " +
+            "Use only what the draft says.",
+          user: head,
+        });
+        return { ...out, ai: true };
+      } catch {
+        // AI busy or down: the heuristic reading still starts the search.
+        return heuristic();
       }
-      const out = await aiJSON({
-        tier: "fast",
-        name: "draft_idea",
-        schema: Out,
-        maxTokens: 700,
-        system:
-          "Read the start of a draft research paper. Return its working title, a 3-5 sentence description of the research " +
-          "idea (problem, approach, setting) written as the author would describe it, and up to 10 key technical terms. " +
-          "Use only what the draft says.",
-        user: head,
-      });
-      return { ...out, ai: true };
     },
     { ai: true },
   );

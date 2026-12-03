@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { post } from "@/lib/client/api";
 import { useStore, type Project } from "@/lib/client/store";
-import { CITATION_STYLES, type CitationStyle } from "@/lib/types";
+import { CITATION_STYLES, type CitationStyle, type Paper } from "@/lib/types";
 import { Badge, Button, Callout, copyText, download, Empty } from "./ui";
 
 interface Citation {
@@ -15,6 +15,27 @@ interface Citation {
 }
 
 const cache = new Map<string, Citation>();
+
+/** Format references on the server, 50 at a time to stay inside the route's limits. */
+async function fetchCitations(style: string, papers: Paper[]): Promise<Citation[]> {
+  const out: Citation[] = [];
+  for (let i = 0; i < papers.length; i += 50) {
+    const { citations } = await post<{ citations: Citation[] }>("/api/cite", {
+      style,
+      items: papers.slice(i, i + 50).map((p) => ({
+        id: p.id,
+        doi: p.doi,
+        title: p.title.slice(0, 1000),
+        authors: p.authors.slice(0, 100),
+        year: p.year,
+        venue: p.venue?.slice(0, 500),
+        url: p.url?.slice(0, 2000),
+      })),
+    });
+    out.push(...citations);
+  }
+  return out;
+}
 
 function toPlain(html: string) {
   return html.replace(/<[^>]+>/g, "");
@@ -51,11 +72,8 @@ export function ReferencesTab({ project, onBrowse }: { project: Project; onBrows
     const need = papers.filter((p) => !cache.has(`${style}|${p.id}`));
     if (!need.length) return;
     let cancelled = false;
-    post<{ citations: Citation[] }>("/api/cite", {
-      style,
-      items: need.map((p) => ({ id: p.id, doi: p.doi, title: p.title, authors: p.authors, year: p.year, venue: p.venue, url: p.url })),
-    })
-      .then(({ citations }) => {
+    fetchCitations(style, need)
+      .then((citations) => {
         citations.forEach((c) => cache.set(`${style}|${c.id}`, c));
         if (!cancelled) setDone({ key });
       })
@@ -79,10 +97,7 @@ export function ReferencesTab({ project, onBrowse }: { project: Project; onBrows
 
   const exportBib = async () => {
     try {
-      const { citations } = await post<{ citations: Citation[] }>("/api/cite", {
-        style: "bibtex",
-        items: papers.map((p) => ({ id: p.id, doi: p.doi, title: p.title, authors: p.authors, year: p.year, venue: p.venue, url: p.url })),
-      });
+      const citations = await fetchCitations("bibtex", papers);
       download("references.bib", citations.map((c) => c.text).join("\n\n"), "application/x-bibtex");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Export failed");

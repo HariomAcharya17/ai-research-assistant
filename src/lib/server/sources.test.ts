@@ -62,3 +62,14 @@ describe("jatsToPassages", () => {
     expect(out.length).toBeGreaterThan(10);
   });
 });
+
+describe("landing-page PDF links", () => {
+  it("reads citation_pdf_url in either attribute order", async () => {
+    const { landingPagePdf } = await import("./fulltext");
+    expect(landingPagePdf('<meta name="citation_pdf_url" content="https://x.org/a.pdf"/>', "https://x.org/a")).toBe("https://x.org/a.pdf");
+    expect(landingPagePdf('<meta content="/a.pdf?x=1&amp;y=2" name="citation_pdf_url">', "https://x.org/art/1")).toBe(
+      "https://x.org/a.pdf?x=1&y=2",
+    );
+    expect(landingPagePdf("<html><head></head></html>", "https://x.org")).toBeUndefined();
+  });
+});

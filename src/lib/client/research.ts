@@ -40,7 +40,13 @@ export async function runResearch(id: string) {
       sources: { id: SourceId; ok: boolean; count: number; error?: string }[];
       total: number;
     }>("/api/search", { idea: project.idea, queries: plan.queries, keywords: plan.keywords, filters: project.filters });
-    update(id, { papers: found.papers, sources: found.sources, total: found.total });
+    // A repeat search must not drop papers the user cited or read: keep them after the new results.
+    update(id, (p) => {
+      const fresh = new Set(found.papers.map((x) => x.id));
+      const kept = p.papers.filter((x) => !fresh.has(x.id) && (p.refs.includes(x.id) || p.summaries[x.id] || p.fulltext[x.id]));
+      found.papers = [...found.papers, ...kept];
+      return { papers: found.papers, sources: found.sources, total: found.total };
+    });
     if (!found.papers.length) {
       setStep(id, "search", "error", "No papers found");
       setStep(id, "rank", "skipped");
@@ -112,11 +118,25 @@ export function saveUploadedFullText(projectId: string, paperId: string, passage
 export async function explainPaper(projectId: string, paper: Paper, useFullText: boolean): Promise<Summary> {
   let passages: Passage[] | undefined;
   if (useFullText) {
-    const ft = getProject(projectId)?.fulltext[paper.id] ?? (await loadFullText(projectId, paper));
-    passages = ft?.passages;
+    try {
+      const ft = getProject(projectId)?.fulltext[paper.id] ?? (await loadFullText(projectId, paper));
+      passages = ft?.passages;
+    } catch (e) {
+      // No readable open copy: explain from the abstract instead of failing, and say so.
+      if (!paper.abstract) throw e;
+      toast.info("No open full text could be read, so this summary uses the abstract. Upload the PDF for a full reading.");
+    }
   }
   const { summary } = await post<{ summary: Summary }>("/api/explain", {
-    paper: { id: paper.id, title: paper.title, authors: paper.authors, year: paper.year, abstract: paper.abstract, doi: paper.doi, venue: paper.venue },
+    paper: {
+      id: paper.id,
+      title: paper.title.slice(0, 1000),
+      authors: paper.authors.slice(0, 100),
+      year: paper.year,
+      abstract: paper.abstract?.slice(0, 12_000),
+      doi: paper.doi,
+      venue: paper.venue?.slice(0, 500),
+    },
     passages,
   });
   update(projectId, (p) => ({ summaries: { ...p.summaries, [paper.id]: summary } }));
@@ -131,12 +151,39 @@ function gapText(project: Project, paper: Paper): { text: string; basis: "fullte
     const text = (parts.length ? parts : ft.passages.slice(0, 4)).map((p) => p.text).join("\n").slice(0, 6000);
     if (text) return { text, basis: "fulltext" };
   }
-  return paper.abstract ? { text: paper.abstract, basis: "abstract" } : null;
+  return paper.abstract ? { text: paper.abstract.slice(0, 8000), basis: "abstract" } : null;
 }
 
-export async function findGaps(projectId: string, paperIds: string[]): Promise<{ gaps: Gaps; dropped: number }> {
-  const project = getProject(projectId);
-  if (!project) throw new Error("Project not found");
+/** Fetch open full texts for the given papers, a few at a time. Failures are skipped. */
+async function prefetchFullTexts(projectId: string, papers: Paper[], onProgress?: (done: number, total: number) => void) {
+  const todo = papers.filter((p) => !getProject(projectId)?.fulltext[p.id] && canFetchFullText(p));
+  if (!todo.length) return;
+  let next = 0;
+  let done = 0;
+  onProgress?.(0, todo.length);
+  await Promise.all(
+    Array.from({ length: Math.min(3, todo.length) }, async () => {
+      while (next < todo.length) {
+        const p = todo[next++];
+        await loadFullText(projectId, p).catch(() => null);
+        onProgress?.(++done, todo.length);
+      }
+    }),
+  );
+}
+
+export async function findGaps(
+  projectId: string,
+  paperIds: string[],
+  onPhase?: (text: string) => void,
+): Promise<{ gaps: Gaps; dropped: number }> {
+  const start = getProject(projectId);
+  if (!start) throw new Error("Project not found");
+  // Authors state limitations in the paper body far more often than in abstracts.
+  const chosen = paperIds.map((pid) => start.papers.find((p) => p.id === pid)).filter((p): p is Paper => Boolean(p));
+  await prefetchFullTexts(projectId, chosen, (done, total) => onPhase?.(`Loading open full texts (${done}/${total})…`));
+  onPhase?.("Reading the papers and checking quotes…");
+  const project = getProject(projectId)!;
   const papers = paperIds
     .map((pid) => project.papers.find((p) => p.id === pid))
     .filter((p): p is Paper => Boolean(p))

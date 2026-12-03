@@ -60,16 +60,23 @@ export async function POST(req: Request) {
               }`,
           )
           .join("\n\n");
-        const out = await aiJSON({
-          tier: "smart",
-          name: "relevance",
-          schema: Ranking,
-          maxTokens: 1600,
-          effort: "low",
-          temperature: 0,
-          system: `You are a careful research librarian. ${RUBRIC}\nReturn one item per paper, using its number as "n".`,
-          user: `Research idea:\n${idea.slice(0, 2500)}\n\nPapers:\n${list}`,
-        });
+        let out: z.infer<typeof Ranking>;
+        try {
+          out = await aiJSON({
+            tier: "smart",
+            name: "relevance",
+            schema: Ranking,
+            maxTokens: 1600,
+            effort: "low",
+            temperature: 0,
+            system: `You are a careful research librarian. ${RUBRIC}\nReturn one item per paper, using its number as "n".`,
+            user: `Research idea:\n${idea.slice(0, 2500)}\n\nPapers:\n${list}`,
+          });
+        } catch (e) {
+          // Keep the batches already scored; the rest stay in keyword order.
+          if (ranks.length) break;
+          throw e;
+        }
         for (const item of out.items) {
           const p = batch[item.n - 1];
           if (p) ranks.push({ id: p.id, score: Math.round(item.score), why: item.why, aspects: item.aspects });

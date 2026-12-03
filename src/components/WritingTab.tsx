@@ -5,6 +5,7 @@ import { AlertTriangle, Copy, PenLine, ShieldCheck, Sparkles } from "lucide-reac
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { post } from "@/lib/client/api";
+import { toggleRef } from "@/lib/client/research";
 import { authorLine, inTextCitation } from "@/lib/cite";
 import type { Project } from "@/lib/client/store";
 import { AiOff, Button, Callout, Card, cn, copyText, Segmented } from "./ui";
@@ -53,11 +54,17 @@ export function WritingTab({ project, ai, onTab }: { project: Project; ai: boole
         text,
         source:
           mode === "paraphrase" && source
-            ? { title: source.title, inText, excerpt: source.abstract ?? ft?.passages.slice(0, 3).map((p) => p.text).join(" ") }
+            ? {
+                title: source.title.slice(0, 1000),
+                inText,
+                excerpt: (source.abstract ?? ft?.passages.slice(0, 3).map((p) => p.text).join(" "))?.slice(0, 4000),
+              }
             : undefined,
       });
       setInput(text);
       setResult(r);
+      // The in-text citation numbers the source as a reference, so put it in the list.
+      if (mode === "paraphrase" && source && !project.refs.includes(source.id)) toggleRef(project.id, source.id);
       setView("changes");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not revise the text");

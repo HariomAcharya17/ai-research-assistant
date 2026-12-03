@@ -11,7 +11,7 @@ const Body = z.object({
     .object({
       title: z.string().max(1000),
       inText: z.string().max(200),
-      excerpt: z.string().max(4000).optional(),
+      excerpt: z.string().max(12_000).optional(),
     })
     .optional(),
 });

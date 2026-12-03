@@ -26,6 +26,33 @@ export function rateLimited(req: Request): boolean {
   return b.count > LIMIT;
 }
 
+const FIELD_NAMES: Record<string, string> = {
+  idea: "The research idea",
+  text: "The text",
+  queries: "The search queries",
+  papers: "The paper list",
+  items: "The reference list",
+};
+
+/** Turn a Zod issue into a sentence a user can act on. Exported for tests. */
+export function describeIssue(issue: z.core.$ZodIssue | undefined): string {
+  if (!issue) return "The request was not valid.";
+  const field = FIELD_NAMES[String(issue.path[0] ?? "")] ?? "A field";
+  if (issue.code === "too_small") {
+    const min = Number(issue.minimum);
+    return issue.origin === "string"
+      ? `${field} is too short: write at least ${min} characters.`
+      : `${field} needs at least ${min} item${min === 1 ? "" : "s"}.`;
+  }
+  if (issue.code === "too_big") {
+    const max = Number(issue.maximum);
+    return issue.origin === "string"
+      ? `${field} is too long: keep it under ${max.toLocaleString("en-US")} characters.`
+      : `${field} has too many items (at most ${max}).`;
+  }
+  return `${field} is not valid: ${issue.message}`;
+}
+
 export function jsonError(message: string, status: number) {
   return Response.json({ error: message }, { status });
 }
@@ -44,7 +71,7 @@ export async function route<T extends z.ZodType>(
     return jsonError("Invalid JSON body", 400);
   }
   const parsed = schema.safeParse(raw);
-  if (!parsed.success) return jsonError(`Invalid request: ${parsed.error.issues[0]?.message}`, 400);
+  if (!parsed.success) return jsonError(describeIssue(parsed.error.issues[0]), 400);
   try {
     return Response.json(await handler(parsed.data));
   } catch (e) {

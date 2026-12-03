@@ -17,17 +17,25 @@ export interface Adapter {
   search: (query: string, filters: SearchFilters) => Promise<Paper[]>;
 }
 
+/** Fetch with one retry after a short pause when the API is rate limited or briefly down. */
+async function fetchRetry(url: string, init: RequestInit): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT) });
+    if (attempt >= 1 || (res.status !== 429 && res.status < 500)) return res;
+    const after = Number(res.headers.get("retry-after"));
+    await res.body?.cancel().catch(() => {});
+    await new Promise((r) => setTimeout(r, Number.isFinite(after) && after > 0 ? Math.min(after * 1000, 3000) : 1500));
+  }
+}
+
 export async function getJSON<T>(url: string, headers: Record<string, string> = {}): Promise<T> {
-  const res = await fetch(url, {
-    headers: { "User-Agent": UA, Accept: "application/json", ...headers },
-    signal: AbortSignal.timeout(TIMEOUT),
-  });
+  const res = await fetchRetry(url, { headers: { "User-Agent": UA, Accept: "application/json", ...headers } });
   if (!res.ok) throw new Error(`${new URL(url).host} ${res.status}`);
   return (await res.json()) as T;
 }
 
 export async function getText(url: string, headers: Record<string, string> = {}): Promise<string> {
-  const res = await fetch(url, { headers: { "User-Agent": UA, ...headers }, signal: AbortSignal.timeout(TIMEOUT) });
+  const res = await fetchRetry(url, { headers: { "User-Agent": UA, ...headers } });
   if (!res.ok) throw new Error(`${new URL(url).host} ${res.status}`);
   return res.text();
 }

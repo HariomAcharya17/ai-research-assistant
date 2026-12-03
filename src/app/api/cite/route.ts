@@ -2,6 +2,7 @@ import { z } from "zod";
 import { route } from "@/lib/server/http";
 import { decodeEntities } from "@/lib/text";
 import { CITATION_STYLES } from "@/lib/types";
+import { formatReference, fromCslJson, splitName, type RefData } from "@/lib/citeformat";
 
 export const maxDuration = 60;
 
@@ -31,51 +32,69 @@ const Body = z.object({
 
 const cache = new Map<string, string>();
 
+/** GET from doi.org, retrying once on a transient failure (rate limit, 5xx, network). */
+async function doiFetch(doi: string, accept: string): Promise<string | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(`https://doi.org/${encodeURI(doi)}`, {
+        headers: { Accept: accept, "User-Agent": "ai-research-assistant/0.2" },
+        redirect: "follow",
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (res.ok) {
+        const text = (await res.text()).trim();
+        return text && !/^<!doctype|<html/i.test(text) ? text : null;
+      }
+      if (res.status !== 429 && res.status < 500) return null;
+    } catch {
+      /* network error or timeout: retry once */
+    }
+    if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
+  }
+  return null;
+}
+
 async function fromDoi(doi: string, style: string): Promise<string | null> {
   const key = `${style}|${doi.toLowerCase()}`;
   const hit = cache.get(key);
   if (hit) return hit;
-  const accept = style === "bibtex" ? "application/x-bibtex" : `text/x-bibliography; style=${style}; locale=en-US`;
-  try {
-    const res = await fetch(`https://doi.org/${encodeURI(doi)}`, {
-      headers: { Accept: accept, "User-Agent": "ai-research-assistant/0.1" },
-      redirect: "follow",
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!res.ok) return null;
-    const text = (await res.text()).trim();
-    if (!text || /^<!doctype|<html/i.test(text)) return null;
-    if (cache.size > 2000) cache.clear();
-    cache.set(key, text);
-    return text;
-  } catch {
-    return null;
+  let text: string | null;
+  if (style === "vancouver") {
+    // doi.org has no Vancouver style: format the registry's own CSL-JSON record here.
+    const raw = await doiFetch(doi, "application/vnd.citationstyles.csl+json");
+    let data: RefData | null = null;
+    try {
+      data = raw ? fromCslJson(JSON.parse(raw)) : null;
+    } catch {
+      data = null;
+    }
+    text = data ? formatReference({ ...data, doi: data.doi ?? doi }, style) : null;
+  } else {
+    const accept = style === "bibtex" ? "application/x-bibtex" : `text/x-bibliography; style=${style}; locale=en-US`;
+    text = await doiFetch(doi, accept);
+    // Numeric styles come back as "[1]..."; the page numbers the list itself.
+    if (text && style === "ieee") text = text.replace(/^\[\d+\]\s*/, "");
+    // Records with an empty editor list come back as "Edited by , 2022."
+    if (text && style !== "bibtex") text = text.replace(/\s*Edited by\s*[,.]\s*/g, " ").replace(/ {2,}/g, " ");
   }
+  if (!text) return null;
+  if (cache.size > 2000) cache.clear();
+  cache.set(key, text);
+  return text;
 }
 
 function fallback(it: z.infer<typeof Body>["items"][number], style: string): string {
-  const year = it.year ?? "n.d.";
-  const a = it.authors;
-  const venue = it.venue ? ` ${it.venue}.` : "";
-  const link = it.url ? ` ${it.url}` : "";
-  if (style === "bibtex") {
-    const key = `${(a[0] ?? "anon").split(" ").pop()}${it.year ?? ""}`.replace(/[^A-Za-z0-9]/g, "");
-    return `@misc{${key},\n  title = {${it.title}},\n  author = {${a.join(" and ")}},\n  year = {${it.year ?? ""}}${
-      it.url ? `,\n  url = {${it.url}}` : ""
-    }\n}`;
-  }
-  if (style === "ieee") {
-    const names = a.slice(0, 6).map((n) => {
-      const parts = n.split(" ");
-      return `${parts.slice(0, -1).map((p) => p[0] + ".").join(" ")} ${parts.at(-1)}`.trim();
-    });
-    return `${names.join(", ")}${a.length > 6 ? " et al." : ""}, “${it.title},”${venue ? ` ${it.venue},` : ""} ${year}.${link}`;
-  }
-  const names = a.slice(0, 3).map((n) => {
-    const parts = n.split(" ");
-    return `${parts.at(-1)}, ${parts.slice(0, -1).map((p) => p[0] + ".").join(" ")}`.trim();
-  });
-  return `${names.join(", ")}${a.length > 3 ? ", et al." : ""} (${year}). ${it.title}.${venue}${link}`;
+  return formatReference(
+    {
+      authors: it.authors.map(splitName),
+      title: it.title,
+      year: it.year,
+      container: it.venue,
+      doi: it.doi,
+      url: it.url,
+    },
+    style,
+  );
 }
 
 export async function POST(req: Request) {

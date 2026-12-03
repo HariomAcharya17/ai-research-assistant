@@ -42,7 +42,15 @@ export function toPassages(pages: string[], target = 900): Passage[] {
   let stopped = false;
 
   const flush = () => {
-    const text = buf.replace(/\s+/g, " ").replace(/-\s(?=[a-z])/g, "").trim();
+    let text = buf.replace(/\s+/g, " ").replace(/-\s(?=[a-z])/g, "").trim();
+    // A page without line breaks arrives as one long line: cut it at sentence ends.
+    while (text.length > target * 2) {
+      const window = text.slice(0, target * 1.6);
+      const cut = Math.max(window.lastIndexOf(". "), window.lastIndexOf("? "), window.lastIndexOf("! "));
+      const at = cut > target / 2 ? cut + 1 : window.lastIndexOf(" ") > 0 ? window.lastIndexOf(" ") : window.length;
+      out.push({ id: `p${out.length + 1}`, section, page: bufPage, text: text.slice(0, at).trim() });
+      text = text.slice(at).trim();
+    }
     if (text.length > 60) out.push({ id: `p${out.length + 1}`, section, page: bufPage, text });
     buf = "";
   };

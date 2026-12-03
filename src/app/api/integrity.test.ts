@@ -60,3 +60,15 @@ describe("integrity checks on AI output", () => {
     expect(summary.limitations).toEqual([]);
   });
 });
+
+describe("request validation messages", () => {
+  it("names the field and the limit", async () => {
+    const { z } = await import("zod");
+    const { describeIssue } = await import("@/lib/server/http");
+    const r = z.object({ idea: z.string().min(10) }).safeParse({ idea: "x" });
+    expect(r.success).toBe(false);
+    if (!r.success) expect(describeIssue(r.error.issues[0])).toBe("The research idea is too short: write at least 10 characters.");
+    const r2 = z.object({ items: z.array(z.string()).max(2) }).safeParse({ items: ["a", "b", "c"] });
+    if (!r2.success) expect(describeIssue(r2.error.issues[0])).toBe("The reference list has too many items (at most 2).");
+  });
+});

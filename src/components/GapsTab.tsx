@@ -24,6 +24,7 @@ export function GapsTab({
   );
   const [picked, setPicked] = useState<string[]>(() => usable.slice(0, 8).map((p) => p.id));
   const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dropped, setDropped] = useState(0);
   const [showPicker, setShowPicker] = useState(!project.gaps);
@@ -34,13 +35,14 @@ export function GapsTab({
     setBusy(true);
     setError(null);
     try {
-      const r = await findGaps(project.id, picked);
+      const r = await findGaps(project.id, picked, setPhase);
       setDropped(r.dropped);
       setShowPicker(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not analyse the papers");
     } finally {
       setBusy(false);
+      setPhase(null);
     }
   };
 
@@ -75,8 +77,9 @@ export function GapsTab({
               Find gaps in {picked.length} papers
             </Button>
           </div>
-          <p className="mt-3 text-[12.5px] text-muted">
-            {fullCount} of {picked.length} selected have full text loaded.
+          <p className="mt-3 text-[12.5px] text-muted" aria-live="polite">
+            {phase ??
+              `${fullCount} of ${picked.length} selected have full text loaded. Open-access full texts are fetched automatically.`}
           </p>
           <div className="scroll-thin mt-3 max-h-[340px] space-y-1 overflow-y-auto rounded-lg border border-border p-1.5">
             {usable.map((p) => (

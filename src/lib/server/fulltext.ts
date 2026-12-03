@@ -37,20 +37,47 @@ function pdfCandidate(url: string): string {
   return m ? `https://arxiv.org/pdf/${m[1]}` : url;
 }
 
-export async function fetchPdfPassages(url: string): Promise<FullTextResult> {
+/**
+ * Publisher landing pages name their PDF in a Highwire `citation_pdf_url` meta tag
+ * (Nature, Springer, MDPI, Frontiers, PLOS, Wiley and most OJS journals). Exported for tests.
+ */
+export function landingPagePdf(html: string, base: string): string | undefined {
+  const tag =
+    /<meta[^>]+name=["']citation_pdf_url["'][^>]*>/i.exec(html)?.[0] ??
+    /<meta[^>]+property=["']citation_pdf_url["'][^>]*>/i.exec(html)?.[0];
+  const content = tag && /content=["']([^"']+)["']/i.exec(tag)?.[1];
+  if (!content) return undefined;
+  try {
+    return new URL(decodeEntities(content), base).toString();
+  } catch {
+    return undefined;
+  }
+}
+
+export async function fetchPdfPassages(url: string, followLanding = true): Promise<FullTextResult> {
   let target = pdfCandidate(url);
   let res: Response | null = null;
+  // Publishers such as Nature and Springer bounce through a login host that sets a
+  // cookie and sends the reader back, so cookies are kept across the hops.
+  const jar = new Map<string, string>();
   // Follow redirects by hand so every hop is checked against private addresses.
-  for (let hop = 0; hop < 6; hop++) {
+  for (let hop = 0; hop < 8; hop++) {
     if (!isPublicHttpUrl(target)) throw new Error("Unsupported URL");
+    const cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
     res = await fetch(target, {
       headers: {
         "User-Agent": "Mozilla/5.0 (compatible; ai-research-assistant/0.2)",
         Accept: "application/pdf,*/*;q=0.5",
+        ...(cookie ? { Cookie: cookie } : {}),
       },
       redirect: "manual",
       signal: AbortSignal.timeout(25_000),
     });
+    for (const c of res.headers.getSetCookie?.() ?? []) {
+      const [pair] = c.split(";");
+      const eq = pair.indexOf("=");
+      if (eq > 0) jar.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
+    }
     const loc = res.headers.get("location");
     if (res.status >= 300 && res.status < 400 && loc) {
       target = new URL(loc, target).toString();
@@ -66,8 +93,12 @@ export async function fetchPdfPassages(url: string): Promise<FullTextResult> {
   if (buf.byteLength > MAX_BYTES) throw new Error("The PDF is too large");
   // "%PDF" magic bytes: many publishers answer with an HTML page instead.
   if (!(buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46)) {
-    const head = new TextDecoder().decode(buf.slice(0, 4000)).toLowerCase();
-    if (/not a bot|captcha|challenge|cloudflare|access denied|are you a robot/.test(head))
+    const html = new TextDecoder().decode(buf.slice(0, 300_000));
+    const pdfLink = followLanding ? landingPagePdf(html, target) : undefined;
+    if (pdfLink && pdfLink !== target) return fetchPdfPassages(pdfLink, false);
+    const head = html.slice(0, 4000).toLowerCase();
+    // Bot walls only: plain words like "challenge" also appear on ordinary article pages.
+    if (/just a moment\.\.\.|attention required|captcha|cf-chl|verify you are human|access denied|are you a robot|not a bot/.test(head))
       throw new Error("The repository blocks automated downloads. Open the PDF link in your browser, save it and upload it");
     throw new Error("The link did not return a PDF (it may need a subscription)");
   }
@@ -132,7 +163,8 @@ async function fetchPmc(pmcid: string): Promise<FullTextResult> {
   const id = pmcid.toUpperCase().startsWith("PMC") ? pmcid.toUpperCase() : `PMC${pmcid}`;
   if (!/^PMC\d+$/.test(id)) throw new Error("Bad PMC id");
   const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/${id}/fullTextXML`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(30_000), headers: { "User-Agent": "ai-research-assistant/0.2" } });
+  // Europe PMC can take half a minute on a cold article; the PDF route runs alongside.
+  const res = await fetch(url, { signal: AbortSignal.timeout(45_000), headers: { "User-Agent": "ai-research-assistant/0.2" } });
   if (!res.ok) throw new Error(`Europe PMC returned ${res.status}`);
   const passages = jatsToPassages(await res.text());
   if (passages.length < 3) throw new Error("PubMed Central has no full text for this article");
@@ -187,35 +219,43 @@ export async function getFullText(input: { pdfUrl?: string; pmcid?: string; doi?
     }
   };
 
+  /** Run attempts side by side; the first that yields text wins. */
+  const firstOf = async (attempts: Promise<FullTextResult | null>[]): Promise<FullTextResult | null> => {
+    if (!attempts.length) return null;
+    return new Promise((resolve) => {
+      let pending = attempts.length;
+      for (const a of attempts)
+        a.then((r) => {
+          if (r) resolve(r);
+          else if (--pending === 0) resolve(null);
+        });
+    });
+  };
+
   // PMC PDF links are bot-protected, but the same article is available as XML.
   const pmcFromUrl = input.pdfUrl ? /\/(PMC\d+)\b/i.exec(input.pdfUrl)?.[1] : undefined;
-  const first = (await tryPmc(input.pmcid ?? pmcFromUrl)) ?? (await tryPdf(input.pdfUrl));
-  if (first) return first;
-  if (input.arxivId) {
-    const r = await tryPdf(`https://arxiv.org/pdf/${input.arxivId}`);
-    if (r) return r;
-  }
   const doi = cleanDoi(input.doi);
+  const arxiv = input.arxivId ?? (doi ? /^10\.48550\/arxiv\.(.+)$/i.exec(doi)?.[1] : undefined);
+  const first = await firstOf([
+    tryPmc(input.pmcid ?? pmcFromUrl),
+    tryPdf(input.pdfUrl),
+    arxiv ? tryPdf(`https://arxiv.org/pdf/${arxiv}`) : Promise.resolve(null),
+  ]);
+  if (first) return first;
   if (doi) {
-    const arxiv = /^10\.48550\/arxiv\.(.+)$/i.exec(doi)?.[1];
-    if (arxiv) {
-      const r = await tryPdf(`https://arxiv.org/pdf/${arxiv}`);
-      if (r) return r;
-    }
-    try {
-      const oa = await openAlexOA(doi);
-      const r =
-        (await tryPmc(oa.pmcid)) ??
-        (oa.arxivId ? await tryPdf(`https://arxiv.org/pdf/${oa.arxivId}`) : null) ??
-        (await tryPdf(oa.pdfUrl));
-      if (r) return r;
-    } catch {
-      /* not in OpenAlex */
-    }
-    const r = await tryPdf(await unpaywallPdf(doi));
+    const oa = await openAlexOA(doi).catch(() => null);
+    const r = await firstOf([
+      tryPmc(oa?.pmcid),
+      oa?.arxivId ? tryPdf(`https://arxiv.org/pdf/${oa.arxivId}`) : Promise.resolve(null),
+      tryPdf(oa?.pdfUrl),
+      // The publisher's landing page usually names its PDF (citation_pdf_url).
+      tryPdf(`https://doi.org/${doi}`),
+      unpaywallPdf(doi).then(tryPdf),
+    ]);
     if (r) return r;
   }
-  const last = errors.at(-1);
+  // Attempts finish in any order: a "save it and upload it" hint is the most useful to show.
+  const last = errors.find((e) => /upload it/.test(e)) ?? errors.at(-1);
   if (last && /upload it/.test(last)) throw new Error(`${last}.`);
   throw new Error(
     last
