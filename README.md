@@ -1,5 +1,7 @@
 # Research Desk
 
+**Live demo:** [ai-research-assistant-snowy-two.vercel.app](https://ai-research-assistant-snowy-two.vercel.app)
+
 An AI research assistant. Describe a research idea or upload a draft paper, and Research Desk finds closely related papers, ranks and explains them, points out gaps, builds verified references and checks your draft for overlapping wording.
 
 Everything it uses is free: open scholarly APIs, Groq's free AI tier and Vercel's free Hobby plan. There is no account or database. Your projects are saved in your own browser.
