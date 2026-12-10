@@ -17,9 +17,9 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
-import { runResearch } from "@/lib/client/research";
+import { pickAuthors, runResearch } from "@/lib/client/research";
 import type { Project, StepState } from "@/lib/client/store";
-import { SOURCE_NAMES, type SourceStatus } from "@/lib/types";
+import { SOURCE_NAMES, type AuthorMatch, type SourceStatus } from "@/lib/types";
 import { DraftTab } from "./DraftTab";
 import { GapsTab } from "./GapsTab";
 import { PaperDrawer } from "./PaperDrawer";
@@ -46,12 +46,69 @@ function StepIcon({ state }: { state: StepState }) {
   return <span className="block size-2 rounded-full bg-border-strong" />;
 }
 
+/** The author profiles each typed name matched; tap one to search with exactly that person. */
+function AuthorPicker({ projectId, matches, busy }: { projectId: string; matches: AuthorMatch[]; busy: boolean }) {
+  const shown = matches.filter((m) => m.profiles.length > 1 || m.profiles.some((p) => !p.chosen));
+  if (!shown.length) return null;
+  return (
+    <div className="mt-3 rounded-xl border border-border bg-surface p-3 text-[13px]">
+      <p className="mb-2 text-muted">
+        Not the right person? Pick the profile to search. Several can be on at once when one person has more than one.
+      </p>
+      {shown.map((m) => {
+        const on = m.profiles.filter((p) => p.chosen).map((p) => p.id);
+        return (
+          <div key={m.query} className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 font-medium">{m.query}:</span>
+            {m.profiles.map((p) => {
+              const chosen = on.includes(p.id);
+              const next = chosen ? on.filter((x) => x !== p.id) : [...on, p.id];
+              return (
+                <button
+                  key={p.id}
+                  disabled={busy || (chosen && on.length === 1)}
+                  onClick={() => pickAuthors(projectId, m.query, next)}
+                  title={
+                    chosen && on.length === 1
+                      ? "At least one profile stays on"
+                      : chosen
+                        ? "Remove from the search"
+                        : "Add to the search"
+                  }
+                  className={cn(
+                    "rounded-full border px-2.5 py-1 text-left text-[12.5px] transition disabled:cursor-default",
+                    chosen ? "border-accent bg-accent-soft text-accent-text" : "border-border text-muted hover:text-text",
+                  )}
+                >
+                  {p.name}
+                  {p.institution && <span className="opacity-70"> · {p.institution}</span>}
+                  <span className="tabular-nums opacity-70"> · {p.works.toLocaleString()} works</span>
+                </button>
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function Progress({ project }: { project: Project }) {
-  const steps = [
-    { key: "plan" as const, label: "Understanding your idea", sub: "Turning it into database searches" },
-    { key: "search" as const, label: "Searching scholarly sources", sub: "OpenAlex, Crossref, Europe PMC, arXiv, DOAJ and more" },
-    { key: "rank" as const, label: "Ranking and explaining matches", sub: "Scoring each paper against your idea" },
-  ];
+  const steps = project.lookup
+    ? [
+        { key: "plan" as const, label: "Matching your search", sub: "Finding the author profiles, title or DOI" },
+        {
+          key: "search" as const,
+          label: "Collecting papers",
+          sub: "OpenAlex and Crossref, covering IEEE, Springer, Elsevier, ACM and more",
+        },
+        { key: "rank" as const, label: "Checking every match", sub: "Keeping only papers that match exactly" },
+      ]
+    : [
+        { key: "plan" as const, label: "Understanding your idea", sub: "Turning it into database searches" },
+        { key: "search" as const, label: "Searching scholarly sources", sub: "OpenAlex, Crossref, Europe PMC, arXiv, DOAJ and more" },
+        { key: "rank" as const, label: "Ranking and explaining matches", sub: "Scoring each paper against your idea" },
+      ];
   return (
     <div className="mt-6 rounded-xl border border-border bg-surface p-2">
       {steps.map((s) => {
@@ -127,10 +184,15 @@ export function ProjectView({ project, status }: { project: Project; status: Sou
             )}
             {okSources.length > 0 && (
               <span>
-                from <span className="font-semibold text-text">{okSources.length}</span> databases
+                from <span className="font-semibold text-text">{okSources.length}</span> {okSources.length === 1 ? "database" : "databases"}
               </span>
             )}
-            {project.papers.length > 0 && !running && (
+            {project.papers.length > 0 && !running && project.lookup && (
+              <Badge tone="neutral">
+                <Check className="size-3" /> Exact matches
+              </Badge>
+            )}
+            {project.papers.length > 0 && !running && !project.lookup && (
               <Badge tone={aiRanked ? "ai" : "neutral"}>
                 {aiRanked ? <Sparkles className="size-3" /> : <ListOrdered className="size-3" />}
                 {aiRanked ? "Ranked by AI" : "Ranked by keyword match"}
@@ -158,7 +220,9 @@ export function ProjectView({ project, status }: { project: Project; status: Sou
             >
               <dl className="mt-3 space-y-3 rounded-xl border border-border bg-surface p-4 text-[13px]">
                 <div>
-                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-faint">Your idea</dt>
+                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-faint">
+                    {project.lookup ? "Your search" : "Your idea"}
+                  </dt>
                   <dd className="mt-1 leading-relaxed text-muted">{project.idea}</dd>
                 </div>
                 {project.queries.length > 0 && (
@@ -201,6 +265,9 @@ export function ProjectView({ project, status }: { project: Project; status: Sou
             </motion.div>
           )}
         </AnimatePresence>
+        {project.lookup && project.authorMatches && (
+          <AuthorPicker projectId={project.id} matches={project.authorMatches} busy={running} />
+        )}
       </header>
 
       {(running || project.status === "error") && <Progress project={project} />}

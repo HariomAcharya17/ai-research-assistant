@@ -20,9 +20,10 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { post } from "@/lib/client/api";
 import { ACCEPT, readDocument } from "@/lib/client/files";
-import { runResearch } from "@/lib/client/research";
+import { describeLookup, runResearch } from "@/lib/client/research";
 import { useStore } from "@/lib/client/store";
-import type { SearchFilters, SourceStatus } from "@/lib/types";
+import type { LookupQuery, SearchFilters, SourceStatus } from "@/lib/types";
+import { LookupForm } from "./LookupForm";
 import { Button, Card, cn, Segmented } from "./ui";
 
 const EXAMPLES = [
@@ -79,9 +80,16 @@ const FEATURES = [
   { icon: <ShieldCheck />, t: "Private and free", d: "No sign-up. Your projects and drafts stay in your own browser." },
 ];
 
+const ModeLabel = ({ short, long }: { short: string; long: string }) => (
+  <>
+    <span className="sm:hidden">{short}</span>
+    <span className="hidden sm:inline">{long}</span>
+  </>
+);
+
 export function Home({ status }: { status: SourceStatus | null }) {
   const create = useStore((s) => s.create);
-  const [mode, setMode] = useState<"idea" | "draft">("idea");
+  const [mode, setMode] = useState<"idea" | "lookup" | "draft">("idea");
   const [idea, setIdea] = useState("");
   const [filters, setFilters] = useState<SearchFilters>({});
   const [showFilters, setShowFilters] = useState(false);
@@ -94,10 +102,16 @@ export function Home({ status }: { status: SourceStatus | null }) {
     void runResearch(id);
   };
 
+  const startLookup = (lookup: LookupQuery) => {
+    const title = describeLookup(lookup);
+    const id = create({ idea: title, title, filters, lookup });
+    void runResearch(id);
+  };
+
   const submitIdea = () => {
     const text = idea.trim();
     if (text.length < 20) {
-      toast.error("Describe your idea in at least a sentence or two.");
+      toast.error("Describe your idea in at least a sentence or two, or use “Author or title” to look up a person or paper.");
       return;
     }
     start(text, "");
@@ -142,8 +156,9 @@ export function Home({ status }: { status: SourceStatus | null }) {
               value={mode}
               onChange={setMode}
               options={[
-                { value: "idea", label: "Describe an idea" },
-                { value: "draft", label: "Upload a draft" },
+                { value: "idea", label: <ModeLabel short="Idea" long="Describe an idea" /> },
+                { value: "lookup", label: <ModeLabel short="Author · title" long="Author or title" /> },
+                { value: "draft", label: <ModeLabel short="Draft" long="Upload a draft" /> },
               ]}
             />
             <button
@@ -228,6 +243,8 @@ export function Home({ status }: { status: SourceStatus | null }) {
                 </Button>
               </div>
             </div>
+          ) : mode === "lookup" ? (
+            <LookupForm onSubmit={startLookup} />
           ) : (
             <div className="p-4">
               <div

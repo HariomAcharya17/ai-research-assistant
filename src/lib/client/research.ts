@@ -1,7 +1,7 @@
 "use client";
 
 import { toast } from "sonner";
-import type { Gaps, Paper, Passage, Relevance, SourceId, Summary } from "@/lib/types";
+import type { AuthorMatch, Gaps, LookupQuery, Paper, Passage, Relevance, SourceId, Summary } from "@/lib/types";
 import { post } from "./api";
 import { getProject, useStore, type FullText, type Project } from "./store";
 
@@ -13,10 +13,101 @@ const setStep = (id: string, step: keyof Project["steps"], state: Project["steps
 
 const level = (score: number): Relevance["level"] => (score >= 70 ? "high" : score >= 40 ? "medium" : "low");
 
+/** A short description of an author, title or DOI search, used as the project's title and idea. */
+export function describeLookup(q: LookupQuery): string {
+  const names = q.authors.filter(Boolean);
+  const by =
+    names.length > 2 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.length ? names.join(" and ") : "";
+  if (q.doi) return `Paper with DOI ${q.doi}`;
+  const parts = [by ? `Papers by ${by}` : `Papers titled “${q.title}”`];
+  if (by && q.title) parts.push(`on “${q.title}”`);
+  if (q.publisher) parts.push(`published by ${q.publisher}`);
+  return parts.join(" ");
+}
+
+/** Search by author, co-author, title or DOI: exact matches, so no AI ranking. */
+async function runLookup(id: string, q: LookupQuery) {
+  const project = getProject(id)!;
+  const names = q.authors.filter(Boolean);
+  update(id, {
+    status: "running",
+    error: undefined,
+    steps: {
+      plan: { state: "active", detail: names.length ? "Matching names to author profiles" : "Reading your search" },
+      search: { state: "pending" },
+      rank: { state: "pending" },
+    },
+  });
+  try {
+    const found = await post<{
+      papers: Paper[];
+      authors: AuthorMatch[];
+      sources: { id: SourceId; ok: boolean; count: number; error?: string }[];
+      total: number;
+    }>("/api/lookup", { ...q, filters: project.filters });
+    const unknown = found.authors.filter((m) => !m.profiles.length).map((m) => m.query);
+    setStep(
+      id,
+      "plan",
+      "done",
+      names.length ? `${names.length - unknown.length} of ${names.length} names matched to author profiles` : "Exact search",
+    );
+    update(id, (p) => {
+      const fresh = new Set(found.papers.map((x) => x.id));
+      const kept = p.papers.filter((x) => !fresh.has(x.id) && (p.refs.includes(x.id) || p.summaries[x.id] || p.fulltext[x.id]));
+      return {
+        papers: [...found.papers, ...kept],
+        sources: found.sources,
+        total: found.total,
+        authorMatches: found.authors,
+        queries: [describeLookup(q)],
+      };
+    });
+    if (!found.papers.length) {
+      setStep(id, "search", "error", "No papers found");
+      setStep(id, "rank", "skipped");
+      const why = unknown.length
+        ? `No author profile matches ${unknown.join(", ")}. Check the spelling, or try the surname with initials (for example “A. Sharma”).`
+        : names.length > 1
+          ? "No paper lists all of these authors together. Try fewer names, or pick a different profile above."
+          : "Nothing matched. Try fewer words, or remove filters.";
+      update(id, { status: "error", error: why });
+      return;
+    }
+    const shown = found.papers.length;
+    setStep(
+      id,
+      "search",
+      "done",
+      found.total > shown ? `${shown} of ${found.total.toLocaleString()} papers shown` : `${shown} papers found`,
+    );
+    setStep(id, "rank", "done", "Every result matches the search exactly");
+    update(id, { status: "ready" });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Something went wrong";
+    update(id, (p) => {
+      const steps = { ...p.steps };
+      for (const k of ["plan", "search", "rank"] as const) if (steps[k].state === "active") steps[k] = { state: "error", detail: msg };
+      return { steps, status: p.papers.length ? "ready" : "error", error: msg };
+    });
+  }
+}
+
+/** Search again with hand-picked author profiles for one typed name. */
+export function pickAuthors(id: string, name: string, profileIds: string[]) {
+  const p = getProject(id);
+  if (!p?.lookup) return;
+  const pick = { ...p.lookup.pick, [name]: profileIds };
+  if (!profileIds.length) delete pick[name];
+  update(id, { lookup: { ...p.lookup, pick } });
+  void runResearch(id);
+}
+
 /** Full pipeline: plan queries, search the sources, then rank with AI. */
 export async function runResearch(id: string) {
   const project = getProject(id);
   if (!project) return;
+  if (project.lookup) return runLookup(id, project.lookup);
   update(id, {
     status: "running",
     error: undefined,

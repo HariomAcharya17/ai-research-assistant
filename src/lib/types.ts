@@ -32,12 +32,40 @@ export const SOURCE_NAMES: Record<SourceId, string> = {
 };
 
 export interface Relevance {
-  /** 0-100. With method "ai" it is a rubric score; with "keyword" it is scaled BM25. */
+  /** 0-100. With method "ai" it is a rubric score; with "keyword" it is scaled BM25; with "match" it is how exactly the paper matches an author, title or DOI lookup. */
   score: number;
   level: "high" | "medium" | "low";
   why: string;
   aspects: string[];
-  method: "ai" | "keyword";
+  method: "ai" | "keyword" | "match";
+}
+
+/** A search by author, co-author, title or DOI instead of a research idea. */
+export interface LookupQuery {
+  /** Author names; with two or more, only papers they wrote together. */
+  authors: string[];
+  /** Title words, or topic words to narrow an author's papers. */
+  title?: string;
+  doi?: string;
+  /** Publisher label to keep, e.g. "IEEE" or "Springer". */
+  publisher?: string;
+  sort: "cited" | "newest" | "relevance";
+  /** Author profiles chosen by hand, per author name as typed. */
+  pick?: Record<string, string[]>;
+}
+
+/** One author profile in OpenAlex that matches a typed name. */
+export interface AuthorProfile {
+  id: string;
+  name: string;
+  institution?: string;
+  works: number;
+  chosen: boolean;
+}
+
+export interface AuthorMatch {
+  query: string;
+  profiles: AuthorProfile[];
 }
 
 export interface Paper {

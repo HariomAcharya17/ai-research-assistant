@@ -6,7 +6,7 @@ import { basePaper, cleanDoi, getJSON, TIMEOUT, UA, yearOk, type Adapter } from 
 
 /* ---------------- OpenAlex ---------------- */
 
-interface OAWork {
+export interface OAWork {
   id: string;
   doi?: string | null;
   title?: string | null;
@@ -43,7 +43,7 @@ function pmcFrom(v?: string): string | undefined {
   return m ? `PMC${m[1]}` : undefined;
 }
 
-function fromOpenAlex(w: OAWork): Paper | null {
+export function fromOpenAlex(w: OAWork): Paper | null {
   if (!w.title) return null;
   const src = w.primary_location?.source;
   return basePaper({
@@ -217,46 +217,71 @@ interface CRItem {
   URL?: string;
 }
 
+/** Crossref publisher member ids, for searching one publisher's records. */
+export const CROSSREF_MEMBER = { ieee: "263", springer: "297" } as const;
+
+export function fromCrossref(it: CRItem, via: Paper["foundVia"][number] = "crossref"): Paper {
+  return basePaper({
+    idHint: `crossref:${it.DOI}`,
+    title: it.title![0],
+    authors: (it.author ?? []).map((a) => a.name ?? [a.given, a.family].filter(Boolean).join(" ")).filter(Boolean),
+    year: it.issued?.["date-parts"]?.[0]?.[0] ?? undefined,
+    abstract: it.abstract,
+    doi: it.DOI,
+    url: it.URL ?? `https://doi.org/${it.DOI}`,
+    venue: it["container-title"]?.[0],
+    publisher: it.publisher,
+    venueType: it.type,
+    issn: it.ISSN,
+    isPreprint: it.type === "posted-content" ? true : undefined,
+    citedBy: it["is-referenced-by-count"],
+    foundVia: [via],
+  });
+}
+
+const RESEARCH_TYPES = /journal-article|proceedings-article|posted-content|book-chapter|report|dissertation/;
+
+/**
+ * Crossref works search. Optional: one publisher (member id), author names
+ * (query.author) and the source id to credit.
+ */
+export async function crossrefSearch(
+  query: string | undefined,
+  f: SearchFilters,
+  opts: { member?: string; author?: string; rows?: number; via?: Paper["foundVia"][number] } = {},
+): Promise<Paper[]> {
+  const filter: string[] = [];
+  if (f.yearFrom) filter.push(`from-pub-date:${f.yearFrom}-01-01`);
+  if (f.yearTo) filter.push(`until-pub-date:${f.yearTo}-12-31`);
+  if (opts.member) filter.push(`member:${opts.member}`);
+  const params = new URLSearchParams({
+    rows: String(opts.rows ?? 20),
+    select: "DOI,title,author,issued,container-title,publisher,abstract,type,ISSN,is-referenced-by-count,URL",
+  });
+  if (query) params.set("query.bibliographic", query);
+  if (opts.author) params.set("query.author", opts.author);
+  if (filter.length) params.set("filter", filter.join(","));
+  const mailto = process.env.CONTACT_EMAIL;
+  if (mailto) params.set("mailto", mailto);
+  const data = await getJSON<{ message: { items: CRItem[] } }>(`https://api.crossref.org/works?${params}`);
+  // Skip records that are not research outputs.
+  return data.message.items
+    .filter((it) => it.title?.[0] && RESEARCH_TYPES.test(it.type ?? ""))
+    .map((it) => fromCrossref(it, opts.via))
+    .filter((p) => yearOk(p.year, f));
+}
+
+/** One DOI record from Crossref. */
+export async function crossrefWork(doi: string): Promise<Paper | null> {
+  const data = await getJSON<{ message: CRItem }>(`https://api.crossref.org/works/${encodeURIComponent(doi)}`);
+  return data.message.title?.[0] ? fromCrossref(data.message) : null;
+}
+
 export const crossref: Adapter = {
   id: "crossref",
   coverage: "160M+ DOI records from 20,000+ publishers worldwide",
   queries: 2,
-  async search(query, f) {
-    const filter: string[] = [];
-    if (f.yearFrom) filter.push(`from-pub-date:${f.yearFrom}-01-01`);
-    if (f.yearTo) filter.push(`until-pub-date:${f.yearTo}-12-31`);
-    // Skip records that are not research outputs.
-    const params = new URLSearchParams({
-      "query.bibliographic": query,
-      rows: "20",
-      select: "DOI,title,author,issued,container-title,publisher,abstract,type,ISSN,is-referenced-by-count,URL",
-    });
-    if (filter.length) params.set("filter", filter.join(","));
-    const mailto = process.env.CONTACT_EMAIL;
-    if (mailto) params.set("mailto", mailto);
-    const data = await getJSON<{ message: { items: CRItem[] } }>(`https://api.crossref.org/works?${params}`);
-    return data.message.items
-      .filter((it) => it.title?.[0] && /journal-article|proceedings-article|posted-content|book-chapter|report|dissertation/.test(it.type ?? ""))
-      .map((it) =>
-        basePaper({
-          idHint: `crossref:${it.DOI}`,
-          title: it.title![0],
-          authors: (it.author ?? []).map((a) => a.name ?? [a.given, a.family].filter(Boolean).join(" ")).filter(Boolean),
-          year: it.issued?.["date-parts"]?.[0]?.[0] ?? undefined,
-          abstract: it.abstract,
-          doi: it.DOI,
-          url: it.URL ?? `https://doi.org/${it.DOI}`,
-          venue: it["container-title"]?.[0],
-          publisher: it.publisher,
-          venueType: it.type,
-          issn: it.ISSN,
-          isPreprint: it.type === "posted-content" ? true : undefined,
-          citedBy: it["is-referenced-by-count"],
-          foundVia: ["crossref"],
-        }),
-      )
-      .filter((p) => yearOk(p.year, f));
-  },
+  search: (query, f) => crossrefSearch(query, f),
 };
 
 export type { SearchFilters };

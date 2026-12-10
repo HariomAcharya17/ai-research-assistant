@@ -14,7 +14,9 @@ export function RelevanceMeter({ paper, compact }: { paper: Paper; compact?: boo
     <div
       className={cn("flex items-center gap-2", compact ? "" : "min-w-[120px]")}
       title={
-        r.method === "ai"
+        r.method === "match"
+          ? `${r.why} Match ${r.score}/100: 100 means the author or DOI matches exactly; with a title, how closely the title matches.`
+          : r.method === "ai"
           ? `AI rubric score ${r.score}/100. 90+: same problem and method · 70+: same problem or same method on a close problem · 40+: shared sub-problem, technique or data · below 40: background.`
           : `Keyword match ${r.score}/100: how many important words this paper shares with your idea. The best match is 100.`
       }

@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import { del, get, set } from "idb-keyval";
-import type { CitationStyle, Gaps, Paper, Passage, SearchFilters, SourceId, Summary } from "@/lib/types";
+import type { AuthorMatch, CitationStyle, Gaps, LookupQuery, Paper, Passage, SearchFilters, SourceId, Summary } from "@/lib/types";
 
 // Everything lives in the browser (IndexedDB). No account, no server database.
 
@@ -29,6 +29,10 @@ export interface Project {
   draft?: { name: string; text: string };
   /** The project was started from an uploaded draft. */
   fromDraft?: boolean;
+  /** Set when the project searches by author, title or DOI instead of an idea. */
+  lookup?: LookupQuery;
+  /** The author profiles each typed name resolved to, for picking the right person. */
+  authorMatches?: AuthorMatch[];
   status: "running" | "ready" | "error";
   error?: string;
   steps: Record<"plan" | "search" | "rank", { state: StepState; detail?: string }>;
@@ -46,7 +50,7 @@ interface State {
   projects: Project[];
   activeId: string | null;
   hydrated: boolean;
-  create: (p: Pick<Project, "idea" | "title" | "filters" | "draft">) => string;
+  create: (p: Pick<Project, "idea" | "title" | "filters" | "draft" | "lookup">) => string;
   update: (id: string, patch: Partial<Project> | ((p: Project) => Partial<Project>)) => void;
   remove: (id: string) => void;
   open: (id: string | null) => void;
@@ -70,7 +74,7 @@ export const useStore = create<State>()(
       projects: [],
       activeId: null,
       hydrated: false,
-      create: ({ idea, title, filters, draft }) => {
+      create: ({ idea, title, filters, draft, lookup }) => {
         const id = newId();
         const now = Date.now();
         const project: Project = {
@@ -84,6 +88,7 @@ export const useStore = create<State>()(
           filters,
           draft,
           fromDraft: Boolean(draft),
+          lookup,
           status: "running",
           steps: { plan: { state: "pending" }, search: { state: "pending" }, rank: { state: "pending" } },
           sources: [],

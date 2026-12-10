@@ -141,6 +141,7 @@ export function PapersTab({
   }, [project.papers, label, oaOnly, q, sort]);
 
   const aiRanked = project.papers.some((p) => p.relevance?.method === "ai");
+  const exact = Boolean(project.lookup);
 
   return (
     <div>
@@ -188,7 +189,12 @@ export function PapersTab({
 
       <div className="mb-3 flex items-start gap-2 text-[12.5px] text-muted">
         <Info className="mt-0.5 size-3.5 shrink-0" />
-        {aiRanked ? (
+        {exact ? (
+          <span>
+            Every paper here matches your author, title or DOI search on its record, so nothing is guessed. Paywalled papers
+            show their abstract and a link; open one to read the full text when an open copy exists, or upload the PDF.
+          </span>
+        ) : aiRanked ? (
           <span>
             An AI read each title and abstract and scored how closely it matches your idea, from 0 to 100. Hover a score to
             see the scale. It is a guide for ranking, not a measured similarity.

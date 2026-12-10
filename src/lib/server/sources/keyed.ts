@@ -1,9 +1,12 @@
 import "server-only";
 import type { Paper } from "@/lib/types";
 import { stripTags } from "@/lib/text";
+import { CROSSREF_MEMBER, crossrefSearch } from "./core";
 import { basePaper, getJSON, TIMEOUT, yearOk, type Adapter } from "./util";
 
-// Sources that need a free API key. Each is skipped when its key is not set.
+// Sources that use a free API key. CORE is skipped without its key. Springer
+// and IEEE fall back to their publisher records in Crossref, so their papers
+// are always searched directly, with or without a key.
 
 /* ---------------- CORE (open-access aggregator, free key) ---------------- */
 
@@ -88,13 +91,13 @@ function springerAbstract(a: SpringerRecord["abstract"]): string | undefined {
 
 export const springer: Adapter = {
   id: "springer",
-  coverage: "Direct search of Springer, Nature and BMC journals and books",
+  coverage:
+    "Springer, Nature and BMC journals and books (the Springer Nature API with a key, otherwise Springer's own Crossref records)",
   key: "SPRINGER_API_KEY",
-  keyRequired: true,
   queries: 2,
   async search(query, f) {
     const key = process.env.SPRINGER_API_KEY;
-    if (!key) return [];
+    if (!key) return crossrefSearch(query, f, { member: CROSSREF_MEMBER.springer, via: "springer" });
     let q = query;
     if (f.yearFrom) q += ` onlinedatefrom:${f.yearFrom}-01-01`;
     if (f.yearTo) q += ` onlinedateto:${f.yearTo}-12-31`;
@@ -147,13 +150,12 @@ interface IEEEArticle {
 
 export const ieee: Adapter = {
   id: "ieee",
-  coverage: "Direct search of IEEE journals, magazines, conferences and standards",
+  coverage: "IEEE journals, magazines and conferences (IEEE Xplore with a key, otherwise IEEE's own Crossref records)",
   key: "IEEE_API_KEY",
-  keyRequired: true,
   queries: 2,
   async search(query, f) {
     const key = process.env.IEEE_API_KEY;
-    if (!key) return [];
+    if (!key) return crossrefSearch(query, f, { member: CROSSREF_MEMBER.ieee, via: "ieee" });
     const params = new URLSearchParams({ querytext: query, apikey: key, max_records: "20", format: "json" });
     if (f.yearFrom) params.set("start_year", String(f.yearFrom));
     if (f.yearTo) params.set("end_year", String(f.yearTo));
