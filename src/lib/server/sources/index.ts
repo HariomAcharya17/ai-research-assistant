@@ -9,6 +9,7 @@ import { titleKey, type Adapter } from "./util";
 
 export { cleanDoi, publisherLabel } from "./util";
 export { fillFromS2, openAlexOA } from "./core";
+export { getJSON, getText, str, titleKey, TIMEOUT, UA, xml } from "./util";
 
 // Order matters: when the same paper comes from several sources, earlier
 // sources win for fields like the publisher label.

@@ -18,12 +18,14 @@ You describe a research idea (or upload a draft), and the app searches 10+ free 
  │ 3. Rank     BM25 keyword score, then AI rubric score (0–100) + reason │
  └───────────────────────────────────────────────────────────────────────┘
            ▼
- Project workspace (five tabs)
+ Project workspace
    Papers ─► open a paper ─► full text ─► AI explanation linked to passages
+   Compare ─► pick 2 to 4 papers ─► side-by-side table with checked quotes
    Gaps   ─► pick 2+ papers ─► author-stated limitations + AI suggestions
    References ─► APA / IEEE / MLA / Chicago / Harvard / Vancouver / BibTeX
    Draft  ─► source overlap check + AI writing check (runs on your device)
    Writing ─► grammar, clarity, structure, cited paraphrase (with diff)
+   Where to publish ─► conferences and journals with official rankings
 ```
 
 Projects are saved in your browser (IndexedDB). There is no account and no server database.
@@ -137,6 +139,33 @@ The page says all this and shows the result as an estimate, never as proof.
 ### 10. Writing help (`/api/write`)
 
 Grammar, clarity, structure and paraphrasing, with a word-level diff of the changes. Paraphrasing needs a source and keeps the citation. The prompts forbid inventing facts or references, and the tool does not disguise copied text.
+
+### 11. Critical analysis and comparison (`/api/critique`, `/api/compare`)
+
+The AI proposes points with quotes. The server keeps a point only if:
+
+1. the quote is in the paper word for word (a quote joined with "..." is cut to its longest real piece);
+2. every number in the point is in the quote, and words such as "only" or "no" are not added to it;
+3. a second AI reading, given only the quote, agrees that it proves the point.
+
+"Not reported" points use fixed word lists (code, uncertainty, sample size, ethics) searched over the whole loaded text. In a comparison, wording that fails a check is replaced by the quote itself.
+
+### 12. Legal open copies (`/api/access`)
+
+Looks up OpenAlex, arXiv and, if set, Unpaywall. An arXiv link must match the paper's title and an author at arXiv itself. If the index had attached another paper's link or abstract, both are removed. Full texts are checked against the title and authors in the same way.
+
+### 13. Conferences and journals (`/api/venues`, `/api/journals`)
+
+| Detail | Source |
+| --- | --- |
+| Computing conferences, dates, deadlines | ccf-deadlines open list |
+| Conference rank | official ICORE export; needs the same acronym and a matching name, or an equal rank in a second list |
+| Confirmation of dates, place, format | the event's own website, quoted (`/api/venues/check`) |
+| Events in other fields | WikiCFP, marked as user-submitted (`/api/venues/community`) |
+| Journals on a topic | OpenAlex |
+| Journal quartile | official Scopus CiteScore percentile (Q1 is 75 or higher) |
+
+Anything without a source is shown as unconfirmed.
 
 ## What works without an AI key
 

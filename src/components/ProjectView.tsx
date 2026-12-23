@@ -3,8 +3,10 @@
 import {
   AlertTriangle,
   BookMarked,
+  CalendarDays,
   Check,
   ChevronDown,
+  Columns3,
   FileSearch,
   Info,
   Lightbulb,
@@ -20,22 +22,26 @@ import { useState } from "react";
 import { pickAuthors, runResearch } from "@/lib/client/research";
 import type { Project, StepState } from "@/lib/client/store";
 import { SOURCE_NAMES, type AuthorMatch, type SourceStatus } from "@/lib/types";
+import { CompareTab } from "./CompareTab";
 import { DraftTab } from "./DraftTab";
 import { GapsTab } from "./GapsTab";
 import { PaperDrawer } from "./PaperDrawer";
 import { PapersTab } from "./PapersTab";
 import { ReferencesTab } from "./ReferencesTab";
 import { Badge, Button, Callout, cn, Spinner } from "./ui";
+import { VenuesPanel } from "./VenuesPanel";
 import { WritingTab } from "./WritingTab";
 
-type Tab = "papers" | "gaps" | "refs" | "draft" | "write";
+type Tab = "papers" | "compare" | "gaps" | "refs" | "draft" | "write" | "venues";
 
 const TAB_HELP: Record<Tab, string> = {
   papers: "Best matches first. Open a paper to read its summary, or press Cite to add it to your references.",
+  compare: "Put 2 to 4 papers side by side: aims, methods, data, results, where they agree and where they differ.",
   gaps: "Compare papers to see the limits their authors admit and the questions they leave open.",
   refs: "Your reference list, formatted from each paper's official DOI record. Copy it or export BibTeX.",
   draft: "Check your draft for wording that overlaps the papers here, or estimate how much reads as AI-written.",
   write: "Improve grammar, clarity and structure, or paraphrase a source while keeping its citation.",
+  venues: "Upcoming conferences and journals in this field, with deadlines and official rankings.",
 };
 
 function StepIcon({ state }: { state: StepState }) {
@@ -138,10 +144,12 @@ export function ProjectView({ project, status }: { project: Project; status: Sou
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode; count?: number }[] = [
     { id: "papers", label: "Papers", icon: <FileSearch />, count: project.papers.length },
+    { id: "compare", label: "Compare", icon: <Columns3 /> },
     { id: "gaps", label: "Gaps", icon: <Lightbulb /> },
     { id: "refs", label: "References", icon: <BookMarked />, count: project.refs.length },
     { id: "draft", label: "Draft check", icon: <ScanText /> },
     { id: "write", label: "Writing", icon: <PenLine /> },
+    { id: "venues", label: "Where to publish", icon: <CalendarDays /> },
   ];
 
   const failedSources = project.sources.filter((s) => !s.ok);
@@ -340,10 +348,17 @@ export function ProjectView({ project, status }: { project: Project; status: Sou
             >
               <p className="mb-4 text-[13px] leading-relaxed text-muted">{TAB_HELP[tab]}</p>
               {tab === "papers" && <PapersTab project={project} running={running} onOpen={setOpenPaper} ai={status?.ai ?? true} />}
+              {tab === "compare" && <CompareTab project={project} ai={status?.ai ?? true} onOpen={setOpenPaper} onTab={setTab} />}
               {tab === "gaps" && <GapsTab project={project} ai={status?.ai ?? true} onOpen={setOpenPaper} onTab={setTab} />}
               {tab === "refs" && <ReferencesTab project={project} onBrowse={() => setTab("papers")} />}
               {tab === "draft" && <DraftTab project={project} onOpen={setOpenPaper} />}
               {tab === "write" && <WritingTab project={project} ai={status?.ai ?? true} onTab={setTab} />}
+              {tab === "venues" && (
+                <VenuesPanel
+                  about={`${project.title} ${project.idea} ${project.keywords.join(" ")}`}
+                  topic={(project.lookup ? project.lookup.title ?? "" : project.keywords.slice(0, 3).join(" ") || project.title).slice(0, 120)}
+                />
+              )}
             </motion.div>
           </AnimatePresence>
         </>

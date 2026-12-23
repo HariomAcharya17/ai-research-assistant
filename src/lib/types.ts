@@ -116,6 +116,13 @@ export interface Claim {
   text: string;
   /** Passage ids the claim is based on. */
   refs: string[];
+  /** Set by the server when the claim could not be fully checked against its passages. */
+  warning?: string;
+}
+
+/** Something the AI concludes that the authors do not say themselves. */
+export interface Inference extends Claim {
+  reasoning: string;
 }
 
 export interface Summary {
@@ -124,7 +131,87 @@ export interface Summary {
   methods: Claim[];
   findings: Claim[];
   limitations: Claim[];
+  /** Missing on summaries saved before these were added. */
+  contributions?: Claim[];
+  conclusions?: Claim[];
+  inferred?: Inference[];
   createdAt: number;
+}
+
+export const CRITIQUE_ASPECTS = [
+  { id: "sample", name: "Sample size" },
+  { id: "bias", name: "Data and bias" },
+  { id: "assumptions", name: "Assumptions" },
+  { id: "generalisability", name: "Generalisability" },
+  { id: "reproducibility", name: "Reproducibility" },
+  { id: "unaddressed", name: "Unanswered questions" },
+] as const;
+
+export type CritiqueAspect = (typeof CRITIQUE_ASPECTS)[number]["id"];
+
+export interface CritiquePoint {
+  aspect: CritiqueAspect;
+  observation: string;
+  /** Why this weakens the paper. AI reasoning, shown as such. */
+  reasoning: string;
+  /** "quoted": rests on an exact quote. "absent": the full text was searched for these terms and has none. */
+  evidence: { kind: "quoted"; quote: string; passageId: string; page?: number; section: string } | { kind: "absent"; terms: string[] };
+}
+
+export interface Critique {
+  basis: "fulltext" | "abstract";
+  points: CritiquePoint[];
+  /** Points removed because their evidence did not check out. */
+  dropped: number;
+  createdAt: number;
+}
+
+export const COMPARE_DIMENSIONS = [
+  { id: "objective", name: "Objective" },
+  { id: "method", name: "Methodology" },
+  { id: "data", name: "Data" },
+  { id: "results", name: "Results" },
+  { id: "limitations", name: "Limitations" },
+] as const;
+
+export type CompareDimension = (typeof COMPARE_DIMENSIONS)[number]["id"];
+
+/** A fact about one paper with the exact words it rests on; null when nothing checkable was found. */
+export type ComparedFact = { text: string; quote: string; verbatim?: boolean } | null;
+
+export interface Comparison {
+  papers: { id: string; basis: "fulltext" | "abstract"; facts: Record<CompareDimension, ComparedFact> }[];
+  relations: {
+    kind: "agreement" | "contradiction" | "complementary";
+    point: string;
+    evidence: { paperId: string; quote: string }[];
+  }[];
+  /** Research gaps, worded as questions because only part of each paper was read. */
+  questions: { question: string; reasoning: string; evidence: { paperId: string; quote: string }[] }[];
+  dropped: number;
+  createdAt: number;
+}
+
+/** A legal open copy of a paper. */
+export interface OpenCopy {
+  url: string;
+  pdfUrl?: string;
+  host: string;
+  version: "published" | "accepted" | "preprint" | "unknown";
+  /** The index that reports this copy. */
+  source: string;
+}
+
+export interface AccessReport {
+  /** "closed" only when OpenAlex records the DOI as closed and no other source has a copy. */
+  status: "open" | "closed" | "unknown";
+  copies: OpenCopy[];
+  arxivId?: string;
+  checked: string[];
+  /** arXiv ids an index linked to this paper but which are a different paper. */
+  rejected?: string[];
+  /** The abstract an index gave this paper belongs to one of those other papers. */
+  wrongAbstract?: boolean;
 }
 
 export interface StatedLimitation {

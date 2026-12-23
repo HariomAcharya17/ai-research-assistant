@@ -1,6 +1,6 @@
 "use client";
 
-import { BadgeCheck, ExternalLink, FileText, GraduationCap, Unlock } from "lucide-react";
+import { BadgeCheck, ExternalLink, FileText, GraduationCap, Lock, Unlock } from "lucide-react";
 import { scholarUrl } from "@/lib/cite";
 import { SOURCE_NAMES, type Paper } from "@/lib/types";
 import { Badge, cn } from "./ui";
@@ -43,6 +43,11 @@ export function SourceBadges({ paper }: { paper: Paper }) {
       {paper.isOpenAccess && (
         <Badge tone="good">
           <Unlock className="size-3" /> Open access
+        </Badge>
+      )}
+      {!paper.isOpenAccess && (
+        <Badge title="The search found no free copy. Open the paper to look for a legal one.">
+          <Lock className="size-3" /> No open copy listed
         </Badge>
       )}
       {paper.indexing.scopus === true && (

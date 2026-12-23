@@ -1,7 +1,8 @@
 "use client";
 
 import { toast } from "sonner";
-import type { AuthorMatch, Gaps, LookupQuery, Paper, Passage, Relevance, SourceId, Summary } from "@/lib/types";
+import { selectPassages } from "@/lib/passages";
+import type { AccessReport, AuthorMatch, Comparison, Critique, Gaps, LookupQuery, Paper, Passage, Relevance, SourceId, Summary } from "@/lib/types";
 import { post } from "./api";
 import { getProject, useStore, type FullText, type Project } from "./store";
 
@@ -12,6 +13,16 @@ const setStep = (id: string, step: keyof Project["steps"], state: Project["steps
   update(id, (p) => ({ steps: { ...p.steps, [step]: { state, detail } } }));
 
 const level = (score: number): Relevance["level"] => (score >= 70 ? "high" : score >= 40 ? "medium" : "low");
+
+/** Papers the user cited, read or analysed, which a repeat search must not drop. */
+const isUsed = (p: Project, paperId: string) =>
+  Boolean(
+    p.refs.includes(paperId) ||
+      p.summaries[paperId] ||
+      p.fulltext[paperId] ||
+      p.critiques?.[paperId] ||
+      p.comparison?.papers.some((c) => c.id === paperId),
+  );
 
 /** A short description of an author, title or DOI search, used as the project's title and idea. */
 export function describeLookup(q: LookupQuery): string {
@@ -54,7 +65,7 @@ async function runLookup(id: string, q: LookupQuery) {
     );
     update(id, (p) => {
       const fresh = new Set(found.papers.map((x) => x.id));
-      const kept = p.papers.filter((x) => !fresh.has(x.id) && (p.refs.includes(x.id) || p.summaries[x.id] || p.fulltext[x.id]));
+      const kept = p.papers.filter((x) => !fresh.has(x.id) && isUsed(p, x.id));
       return {
         papers: [...found.papers, ...kept],
         sources: found.sources,
@@ -134,7 +145,7 @@ export async function runResearch(id: string) {
     // A repeat search must not drop papers the user cited or read: keep them after the new results.
     update(id, (p) => {
       const fresh = new Set(found.papers.map((x) => x.id));
-      const kept = p.papers.filter((x) => !fresh.has(x.id) && (p.refs.includes(x.id) || p.summaries[x.id] || p.fulltext[x.id]));
+      const kept = p.papers.filter((x) => !fresh.has(x.id) && isUsed(p, x.id));
       found.papers = [...found.papers, ...kept];
       return { papers: found.papers, sources: found.sources, total: found.total };
     });
@@ -196,6 +207,8 @@ export async function loadFullText(projectId: string, paper: Paper): Promise<Ful
     pmcid: paper.pmcid,
     doi: paper.doi,
     arxivId: paper.arxivId,
+    title: paper.title.slice(0, 1000),
+    authors: paper.authors.slice(0, 100),
   });
   const ft: FullText = { passages: res.passages, pages: res.pages, origin: "open-access", via: res.via, sourceUrl: res.sourceUrl };
   update(projectId, (p) => ({ fulltext: { ...p.fulltext, [paper.id]: ft } }));
@@ -206,7 +219,80 @@ export function saveUploadedFullText(projectId: string, paperId: string, passage
   update(projectId, (p) => ({ fulltext: { ...p.fulltext, [paperId]: { passages, pages, origin: "upload" } } }));
 }
 
-export async function explainPaper(projectId: string, paper: Paper, useFullText: boolean): Promise<Summary> {
+/** A published paper with an arXiv link: some indexes attach the wrong preprint, and its abstract, to a DOI. */
+export const needsLinkCheck = (paper: Paper) =>
+  Boolean(paper.doi && !/^10\.48550\//.test(paper.doi) && (paper.arxivId || /arxiv\.org/i.test(paper.pdfUrl ?? "")));
+
+/** The paper as stored after its arXiv link was confirmed, so AI never reads another paper's text. */
+async function confirmedPaper(projectId: string, paper: Paper): Promise<Paper> {
+  if (needsLinkCheck(paper) && !getProject(projectId)?.access?.[paper.id]) await findAccess(projectId, paper).catch(() => {});
+  return getProject(projectId)?.papers.find((p) => p.id === paper.id) ?? paper;
+}
+
+const paperInput = (paper: Paper) => ({
+  id: paper.id,
+  title: paper.title.slice(0, 1000),
+  authors: paper.authors.slice(0, 100),
+  year: paper.year,
+  abstract: paper.abstract?.slice(0, 12_000),
+  doi: paper.doi,
+  venue: paper.venue?.slice(0, 500),
+});
+
+/** Limitations and weaknesses, each resting on a checked quote or a full-text search. */
+export async function critiquePaper(projectId: string, found: Paper): Promise<Critique> {
+  const paper = await confirmedPaper(projectId, found);
+  // Without a readable full text the abstract is used, and the result says so.
+  const ft = await loadFullText(projectId, paper).catch(() => null);
+  const { critique } = await post<{ critique: Critique }>("/api/critique", { paper: paperInput(paper), passages: ft?.passages });
+  update(projectId, (p) => ({ critiques: { ...p.critiques, [paper.id]: critique } }));
+  return critique;
+}
+
+export async function comparePapers(projectId: string, paperIds: string[], onPhase?: (text: string) => void): Promise<void> {
+  const find = () => paperIds.map((id) => getProject(projectId)?.papers.find((p) => p.id === id)).filter((p): p is Paper => Boolean(p));
+  await Promise.all(find().map((p) => confirmedPaper(projectId, p)));
+  await prefetchFullTexts(projectId, find(), (done, total) => onPhase?.(`Loading open full texts (${done}/${total})…`));
+  onPhase?.("Comparing the papers and checking quotes…");
+  const project = getProject(projectId);
+  // The server reads about 11,500 characters in total, shared between the papers.
+  const budget = Math.floor(11_000 / paperIds.length);
+  const papers = find().flatMap((p) => {
+    const ft = project?.fulltext[p.id];
+    const text = ft ? selectPassages(ft.passages, budget).map((x) => x.text).join("\n") : p.abstract;
+    return text ? [{ id: p.id, title: p.title.slice(0, 1000), year: p.year, basis: ft ? "fulltext" : "abstract", text: text.slice(0, 12_000) }] : [];
+  });
+  if (papers.length < 2) throw new Error("Pick at least two papers that have an abstract or full text.");
+  const { comparison } = await post<{ comparison: Comparison }>("/api/compare", { papers });
+  update(projectId, { comparison });
+}
+
+/** Look for legal open copies of a paper and remember the result. */
+export async function findAccess(projectId: string, paper: Paper): Promise<void> {
+  const report = await post<AccessReport>("/api/access", {
+    abstract: paper.abstract?.slice(0, 1000),
+    arxivId: paper.arxivId ?? /arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5})/i.exec(paper.pdfUrl ?? "")?.[1],
+    doi: paper.doi,
+    title: paper.title.slice(0, 1000),
+    authors: paper.authors.slice(0, 100),
+  });
+  const pdf = report.copies.find((c) => c.pdfUrl)?.pdfUrl;
+  update(projectId, (p) => ({
+    access: { ...p.access, [paper.id]: report },
+    // A copy that was found can now also be read for summaries.
+    papers: p.papers.map((x) => {
+      if (x.id !== paper.id) return x;
+      // Links to an arXiv paper that turned out to be a different one are removed.
+      const wrong = (s?: string) => Boolean(s && report.rejected?.some((id) => s.includes(id)));
+      const kept = { ...x, pdfUrl: wrong(x.pdfUrl) ? undefined : x.pdfUrl, arxivId: wrong(x.arxivId) ? undefined : x.arxivId, abstract: report.wrongAbstract ? undefined : x.abstract };
+      if (!report.copies.length) return report.rejected?.length ? { ...kept, isOpenAccess: false } : x;
+      return { ...kept, isOpenAccess: true, pdfUrl: kept.pdfUrl ?? pdf, arxivId: kept.arxivId ?? report.arxivId };
+    }),
+  }));
+}
+
+export async function explainPaper(projectId: string, found: Paper, useFullText: boolean): Promise<Summary> {
+  const paper = await confirmedPaper(projectId, found);
   let passages: Passage[] | undefined;
   if (useFullText) {
     try {
@@ -218,18 +304,7 @@ export async function explainPaper(projectId: string, paper: Paper, useFullText:
       toast.info("No open full text could be read, so this summary uses the abstract. Upload the PDF for a full reading.");
     }
   }
-  const { summary } = await post<{ summary: Summary }>("/api/explain", {
-    paper: {
-      id: paper.id,
-      title: paper.title.slice(0, 1000),
-      authors: paper.authors.slice(0, 100),
-      year: paper.year,
-      abstract: paper.abstract?.slice(0, 12_000),
-      doi: paper.doi,
-      venue: paper.venue?.slice(0, 500),
-    },
-    passages,
-  });
+  const { summary } = await post<{ summary: Summary }>("/api/explain", { paper: paperInput(paper), passages });
   update(projectId, (p) => ({ summaries: { ...p.summaries, [paper.id]: summary } }));
   return summary;
 }

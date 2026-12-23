@@ -1,5 +1,6 @@
 import "server-only";
 import { extractText, getDocumentProxy } from "unpdf";
+import { isSamePaper } from "@/lib/evidence";
 import { toPassages } from "@/lib/passages";
 import { decodeEntities } from "@/lib/text";
 import type { Passage } from "@/lib/types";
@@ -15,7 +16,15 @@ export interface FullTextResult {
   sourceUrl: string;
 }
 
-function isPublicHttpUrl(raw: string): boolean {
+/** The paper a file should contain; when given, files of any other paper are refused. */
+export interface Expected {
+  title: string;
+  authors: string[];
+}
+
+const WRONG_PAPER = "The linked file is a different paper";
+
+export function isPublicHttpUrl(raw: string): boolean {
   try {
     const u = new URL(raw);
     if (u.protocol !== "https:" && u.protocol !== "http:") return false;
@@ -54,7 +63,7 @@ export function landingPagePdf(html: string, base: string): string | undefined {
   }
 }
 
-export async function fetchPdfPassages(url: string, followLanding = true): Promise<FullTextResult> {
+export async function fetchPdfPassages(url: string, followLanding = true, expected?: Expected): Promise<FullTextResult> {
   let target = pdfCandidate(url);
   let res: Response | null = null;
   // Publishers such as Nature and Springer bounce through a login host that sets a
@@ -95,7 +104,7 @@ export async function fetchPdfPassages(url: string, followLanding = true): Promi
   if (!(buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46)) {
     const html = new TextDecoder().decode(buf.slice(0, 300_000));
     const pdfLink = followLanding ? landingPagePdf(html, target) : undefined;
-    if (pdfLink && pdfLink !== target) return fetchPdfPassages(pdfLink, false);
+    if (pdfLink && pdfLink !== target) return fetchPdfPassages(pdfLink, false, expected);
     const head = html.slice(0, 4000).toLowerCase();
     // Bot walls only: plain words like "challenge" also appear on ordinary article pages.
     if (/just a moment\.\.\.|attention required|captcha|cf-chl|verify you are human|access denied|are you a robot|not a bot/.test(head))
@@ -106,6 +115,8 @@ export async function fetchPdfPassages(url: string, followLanding = true): Promi
   const { totalPages, text } = await extractText(pdf, { mergePages: false });
   const passages = toPassages(text as string[]);
   if (!passages.length) throw new Error("No readable text in the PDF (it may be scanned images)");
+  // Repositories may add a cover page, so the title is looked for on the first two pages.
+  if (expected && !isSamePaper((text as string[]).slice(0, 2).join(" ").slice(0, 8000), expected)) throw new Error(WRONG_PAPER);
   return { passages, pages: totalPages, via: "PDF", sourceUrl: target };
 }
 
@@ -159,14 +170,17 @@ export function jatsToPassages(xmlText: string, target = 900): Passage[] {
   return out.slice(0, 400);
 }
 
-async function fetchPmc(pmcid: string): Promise<FullTextResult> {
+async function fetchPmc(pmcid: string, expected?: Expected): Promise<FullTextResult> {
   const id = pmcid.toUpperCase().startsWith("PMC") ? pmcid.toUpperCase() : `PMC${pmcid}`;
   if (!/^PMC\d+$/.test(id)) throw new Error("Bad PMC id");
   const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/${id}/fullTextXML`;
   // Europe PMC can take half a minute on a cold article; the PDF route runs alongside.
   const res = await fetch(url, { signal: AbortSignal.timeout(45_000), headers: { "User-Agent": "ai-research-assistant/0.2" } });
   if (!res.ok) throw new Error(`Europe PMC returned ${res.status}`);
-  const passages = jatsToPassages(await res.text());
+  const article = await res.text();
+  const front = /<front[\s>][\s\S]*?<\/front>/.exec(article)?.[0];
+  if (expected && front && !isSamePaper(clean(front.replace(/></g, "> <")), expected)) throw new Error(WRONG_PAPER);
+  const passages = jatsToPassages(article);
   if (passages.length < 3) throw new Error("PubMed Central has no full text for this article");
   return { passages, via: "PubMed Central", sourceUrl: `https://europepmc.org/article/PMC/${id}` };
 }
@@ -195,14 +209,15 @@ async function unpaywallPdf(doi: string): Promise<string | undefined> {
  * Find and read the full text of a paper. Tries, in order: PubMed Central XML,
  * the known open-access PDF, arXiv, then OpenAlex and Unpaywall lookups by DOI.
  */
-export async function getFullText(input: { pdfUrl?: string; pmcid?: string; doi?: string; arxivId?: string }): Promise<FullTextResult> {
+export async function getFullText(input: { pdfUrl?: string; pmcid?: string; doi?: string; arxivId?: string; title?: string; authors?: string[] }): Promise<FullTextResult> {
+  const expected = input.title ? { title: input.title, authors: input.authors ?? [] } : undefined;
   const errors: string[] = [];
   const tried = new Set<string>();
   const tryPdf = async (url?: string) => {
     if (!url || tried.has(url)) return null;
     tried.add(url);
     try {
-      return await fetchPdfPassages(url);
+      return await fetchPdfPassages(url, true, expected);
     } catch (e) {
       errors.push(e instanceof Error ? e.message : String(e));
       return null;
@@ -212,7 +227,7 @@ export async function getFullText(input: { pdfUrl?: string; pmcid?: string; doi?
     if (!id || tried.has(id)) return null;
     tried.add(id);
     try {
-      return await fetchPmc(id);
+      return await fetchPmc(id, expected);
     } catch (e) {
       errors.push(e instanceof Error ? e.message : String(e));
       return null;

@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { bm25, containsLoose, sentences, terms } from "./text";
+import { bm25, containsLoose, decodeEntities, sentences, terms } from "./text";
 import { checkSimilarity } from "./similarity";
 import { detectHeading, selectPassages, toPassages } from "./passages";
 
 describe("text", () => {
+  it("decodes decimal and hex entities", () => {
+    expect(decodeEntities("Spectral&#x2013;Spatial &#8211; A &amp; B")).toBe("Spectral–Spatial – A & B");
+  });
+
   it("drops stopwords and stems plurals", () => {
     expect(terms("The networks are using graphs")).toEqual(["network", "graph"]);
   });

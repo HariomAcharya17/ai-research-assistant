@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import { del, get, set } from "idb-keyval";
-import type { AuthorMatch, CitationStyle, Gaps, LookupQuery, Paper, Passage, SearchFilters, SourceId, Summary } from "@/lib/types";
+import type { AccessReport, AuthorMatch, CitationStyle, Comparison, Critique, Gaps, LookupQuery, Paper, Passage, SearchFilters, SourceId, Summary } from "@/lib/types";
 
 // Everything lives in the browser (IndexedDB). No account, no server database.
 
@@ -42,6 +42,10 @@ export interface Project {
   fulltext: Record<string, FullText>;
   summaries: Record<string, Summary>;
   gaps?: Gaps;
+  critiques?: Record<string, Critique>;
+  comparison?: Comparison;
+  /** Legal open copies looked up for papers that search listed as not open. */
+  access?: Record<string, AccessReport>;
   refs: string[];
   style: CitationStyle;
 }

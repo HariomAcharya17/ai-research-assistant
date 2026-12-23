@@ -8,6 +8,8 @@ import { readPaperPdf } from "@/lib/client/files";
 import { canFetchFullText, explainPaper, saveUploadedFullText, toggleRef } from "@/lib/client/research";
 import type { Project } from "@/lib/client/store";
 import type { Claim, Paper, Passage, Summary } from "@/lib/types";
+import { AccessPanel } from "./AccessPanel";
+import { CritiqueSection } from "./CritiqueSection";
 import { PaperLinks, RelevanceMeter, SourceBadges } from "./PaperBits";
 import { Badge, Button, Callout, cn } from "./ui";
 
@@ -56,6 +58,11 @@ function ClaimList({
                 {c.refs.map((r) => (
                   <RefChip key={r} id={r} passage={passages.get(r)} active={active === r} onClick={() => onRef(r)} />
                 ))}
+                {c.warning && (
+                  <Badge tone="warn" className="ml-1.5 whitespace-normal" title="An automatic check could not match this to the source. Verify it in the paper.">
+                    {c.warning}
+                  </Badge>
+                )}
               </span>
             </li>
           ))}
@@ -70,7 +77,15 @@ function SummaryView({ summary, passages }: { summary: Summary; passages: Passag
   const byId = useMemo(() => new Map(passages.map((p) => [p.id, p])), [passages]);
   const cited = useMemo(() => {
     const ids = new Set(
-      [summary.researchQuestion, ...summary.methods, ...summary.findings, ...summary.limitations].flatMap((c) => c.refs),
+      [
+        summary.researchQuestion,
+        ...summary.methods,
+        ...summary.findings,
+        ...summary.limitations,
+        ...(summary.contributions ?? []),
+        ...(summary.conclusions ?? []),
+        ...(summary.inferred ?? []),
+      ].flatMap((c) => c.refs),
     );
     return passages.filter((p) => ids.has(p.id));
   }, [summary, passages]);
@@ -86,6 +101,12 @@ function SummaryView({ summary, passages }: { summary: Summary; passages: Passag
       <ClaimList title="Research question" claims={[summary.researchQuestion]} passages={byId} active={active} onRef={onRef} />
       <ClaimList title="Methods" claims={summary.methods} passages={byId} active={active} onRef={onRef} />
       <ClaimList title="Findings" claims={summary.findings} passages={byId} active={active} onRef={onRef} />
+      {summary.contributions && (
+        <ClaimList title="Contributions the authors claim" claims={summary.contributions} passages={byId} active={active} onRef={onRef} />
+      )}
+      {summary.conclusions && (
+        <ClaimList title="Authors' conclusions" claims={summary.conclusions} passages={byId} active={active} onRef={onRef} />
+      )}
       <ClaimList
         title="Limitations stated by the authors"
         claims={summary.limitations}
@@ -98,6 +119,26 @@ function SummaryView({ summary, passages }: { summary: Summary; passages: Passag
             : "None found in the passages read."
         }
       />
+
+      {Boolean(summary.inferred?.length) && (
+        <section className="mt-6 rounded-lg border border-ai/25 bg-ai-soft/30 p-3.5">
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-ai">Inferred by AI, not stated by the authors</h4>
+          <ul className="mt-2 space-y-2.5">
+            {summary.inferred!.map((c, i) => (
+              <li key={i} className="text-[14px] leading-relaxed">
+                {c.text}
+                {c.refs.map((r) => (
+                  <RefChip key={r} id={r} passage={byId.get(r)} active={active === r} onClick={() => onRef(r)} />
+                ))}
+                <span className="mt-0.5 block text-[13px] text-muted">Reasoning: {c.reasoning}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {!summary.contributions && (
+        <p className="mt-5 text-[12.5px] text-muted">This summary was saved before contributions and conclusions were added. Press Redo to include them.</p>
+      )}
 
       {cited.length > 0 && (
         <section className="mt-7">
@@ -255,6 +296,7 @@ export function PaperDrawer({
                 {paper.doi && <span className="text-faint"> · doi:{paper.doi}</span>}
               </p>
               <PaperLinks paper={paper} className="-ml-1.5 mt-2" />
+              <AccessPanel key={paper.id} projectId={project.id} paper={paper} report={project.access?.[paper.id]} />
 
               {paper.relevance?.method === "ai" && (
                 <div className="mt-4 rounded-lg bg-surface-2/70 px-3.5 py-3 text-[13.5px] leading-relaxed">
@@ -344,8 +386,8 @@ export function PaperDrawer({
                 ai && (
                   <div className="mt-3">
                     <p className="text-[13.5px] leading-relaxed text-muted">
-                      Get the research question, methods, findings and author-stated limitations, each linked to its
-                      source passage.
+                      Get the research question, methods, findings, contributions, conclusions and author-stated limitations,
+                      each linked to its source passage.
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       {canFetch && (
@@ -388,6 +430,8 @@ export function PaperDrawer({
                   )}
                 </Callout>
               )}
+
+              {ai && <CritiqueSection key={`critique-${paper.id}`} projectId={project.id} paper={paper} critique={project.critiques?.[paper.id]} />}
 
               <input
                 ref={fileRef}

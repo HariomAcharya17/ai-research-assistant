@@ -33,6 +33,7 @@ const FIELD_NAMES: Record<string, string> = {
   papers: "The paper list",
   items: "The reference list",
   authors: "The search",
+  topic: "The topic",
 };
 
 /** Turn a Zod issue into a sentence a user can act on. Exported for tests. */

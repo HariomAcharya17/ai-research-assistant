@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpenText, Menu, Moon, Plus, Sun, Trash2, X } from "lucide-react";
+import { BookOpenText, CalendarDays, Menu, Moon, Plus, Sun, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Toaster } from "sonner";
@@ -9,6 +9,7 @@ import type { SourceStatus } from "@/lib/types";
 import { Home } from "./Home";
 import { ProjectView } from "./ProjectView";
 import { Button, cn, Spinner } from "./ui";
+import { VenuesPanel } from "./VenuesPanel";
 
 export function useSourceStatus() {
   const [status, setStatus] = useState<SourceStatus | null>(null);
@@ -51,10 +52,14 @@ function ThemeToggle() {
   );
 }
 
-function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+function Sidebar({ onNavigate, venues, onVenues }: { onNavigate?: () => void; venues: boolean; onVenues: (on: boolean) => void }) {
   const projects = useStore((s) => s.projects);
   const activeId = useStore((s) => s.activeId);
-  const open = useStore((s) => s.open);
+  const openProject = useStore((s) => s.open);
+  const open = (id: string | null) => {
+    onVenues(false);
+    openProject(id);
+  };
   const remove = useStore((s) => s.remove);
 
   return (
@@ -77,6 +82,14 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         >
           New research
         </Button>
+        <Button
+          variant="ghost"
+          className={cn("mt-1.5 w-full justify-start", venues && "bg-surface-2 text-text")}
+          icon={<CalendarDays className="size-4" />}
+          onClick={() => (onVenues(true), onNavigate?.())}
+        >
+          Conferences &amp; journals
+        </Button>
       </div>
       <div className="mt-5 px-4 text-[11px] font-semibold uppercase tracking-wider text-faint">Your research</div>
       <nav className="scroll-thin mt-1.5 flex-1 space-y-0.5 overflow-y-auto px-2 pb-4">
@@ -86,7 +99,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             key={p.id}
             className={cn(
               "group flex items-center rounded-lg pr-1 transition",
-              p.id === activeId ? "bg-surface-2" : "hover:bg-surface-2/60",
+              p.id === activeId && !venues ? "bg-surface-2" : "hover:bg-surface-2/60",
             )}
           >
             <button
@@ -127,6 +140,7 @@ export function App() {
   const hydrated = useStore((s) => s.hydrated);
   const project = useActiveProject();
   const [menu, setMenu] = useState(false);
+  const [venues, setVenues] = useState(false);
   const status = useSourceStatus();
   useEffect(() => {
     const done = () => useStore.setState({ hydrated: true });
@@ -145,7 +159,7 @@ export function App() {
     <div className="flex min-h-dvh">
       <Toaster position="bottom-right" richColors closeButton />
       <aside className="sticky top-0 hidden h-dvh w-[268px] shrink-0 border-r border-border bg-surface/60 lg:block">
-        <Sidebar />
+        <Sidebar venues={venues} onVenues={setVenues} />
       </aside>
 
       <AnimatePresence>
@@ -172,7 +186,7 @@ export function App() {
               >
                 <X className="size-4" />
               </button>
-              <Sidebar onNavigate={() => setMenu(false)} />
+              <Sidebar onNavigate={() => setMenu(false)} venues={venues} onVenues={setVenues} />
             </motion.aside>
           </>
         )}
@@ -192,6 +206,14 @@ export function App() {
         {!hydrated ? (
           <div className="grid h-[70vh] place-items-center">
             <Spinner className="size-6" />
+          </div>
+        ) : venues ? (
+          <div className="mx-auto max-w-5xl px-4 pb-24 pt-6 sm:px-6 sm:pt-10">
+            <h1 className="mb-1 font-serif text-[26px] leading-tight tracking-tight sm:text-[32px]">Conferences and journals</h1>
+            <p className="mb-6 text-[14.5px] leading-relaxed text-muted">
+              Upcoming events with deadlines and official rankings, and journals that publish on your topic.
+            </p>
+            <VenuesPanel />
           </div>
         ) : project ? (
           <ProjectView key={project.id} project={project} status={status} />
