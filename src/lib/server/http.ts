@@ -26,6 +26,14 @@ export function rateLimited(req: Request): boolean {
   return b.count > LIMIT;
 }
 
+/** A request the AI provider turned away for being busy used no quota, so it is not counted. */
+function uncount(req: Request) {
+  const b = buckets.get(clientIp(req));
+  if (b && b.count > 0) b.count--;
+}
+
+const secondsLeft = (req: Request) => Math.max(1, Math.ceil(((buckets.get(clientIp(req))?.reset ?? 0) - Date.now()) / 1000));
+
 const FIELD_NAMES: Record<string, string> = {
   idea: "The research idea",
   text: "The text",
@@ -55,8 +63,8 @@ export function describeIssue(issue: z.core.$ZodIssue | undefined): string {
   return `${field} is not valid: ${issue.message}`;
 }
 
-export function jsonError(message: string, status: number) {
-  return Response.json({ error: message }, { status });
+export function jsonError(message: string, status: number, retryAfter?: number) {
+  return Response.json({ error: message, ...(retryAfter ? { retryAfter } : {}) }, { status });
 }
 
 export async function route<T extends z.ZodType>(
@@ -65,7 +73,7 @@ export async function route<T extends z.ZodType>(
   handler: (body: z.infer<T>) => Promise<unknown>,
   opts: { ai?: boolean } = {},
 ): Promise<Response> {
-  if (opts.ai && rateLimited(req)) return jsonError("Too many requests. Please wait a few minutes.", 429);
+  if (opts.ai && rateLimited(req)) return jsonError("Too many requests. Please wait a few minutes.", 429, secondsLeft(req));
   let raw: unknown;
   try {
     raw = await req.json();
@@ -77,7 +85,8 @@ export async function route<T extends z.ZodType>(
   try {
     return Response.json(await handler(parsed.data));
   } catch (e) {
-    if (e instanceof AIError) return jsonError(e.message, e.status);
+    if (opts.ai && e instanceof AIError && e.status === 429) uncount(req);
+    if (e instanceof AIError) return jsonError(e.message, e.status, e.retryAfter);
     console.error(e);
     return jsonError(e instanceof Error ? e.message : "Something went wrong", 500);
   }

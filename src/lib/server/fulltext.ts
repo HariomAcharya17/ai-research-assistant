@@ -123,7 +123,7 @@ export async function fetchPdfPassages(url: string, followLanding = true, expect
 /* ---------------- PubMed Central full text (structured JATS XML via Europe PMC) ---------------- */
 
 const clean = (s: string) =>
-  decodeEntities(s.replace(/<xref[^>]*>[\s\S]*?<\/xref>/g, "").replace(/<[^>]+>/g, ""))
+  decodeEntities(s.replace(/(\b10|\b(?:[mck]?m|kg|[rR]|χ))<sup>([−+-]?\d+)<\/sup>/g, "$1^$2").replace(/<xref[^>]*>[\s\S]*?<\/xref>/g, "").replace(/<[^>]+>/g, ""))
     .replace(/\s+/g, " ")
     .replace(/\s+([,.;:)])/g, "$1")
     .replace(/\(\s*[,;\s]*\)/g, "")

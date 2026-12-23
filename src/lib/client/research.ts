@@ -21,7 +21,8 @@ const isUsed = (p: Project, paperId: string) =>
       p.summaries[paperId] ||
       p.fulltext[paperId] ||
       p.critiques?.[paperId] ||
-      p.comparison?.papers.some((c) => c.id === paperId),
+      p.comparison?.papers.some((c) => c.id === paperId) ||
+      p.deep?.paperIds.includes(paperId),
   );
 
 /** A short description of an author, title or DOI search, used as the project's title and idea. */
@@ -224,7 +225,7 @@ export const needsLinkCheck = (paper: Paper) =>
   Boolean(paper.doi && !/^10\.48550\//.test(paper.doi) && (paper.arxivId || /arxiv\.org/i.test(paper.pdfUrl ?? "")));
 
 /** The paper as stored after its arXiv link was confirmed, so AI never reads another paper's text. */
-async function confirmedPaper(projectId: string, paper: Paper): Promise<Paper> {
+export async function confirmedPaper(projectId: string, paper: Paper): Promise<Paper> {
   if (needsLinkCheck(paper) && !getProject(projectId)?.access?.[paper.id]) await findAccess(projectId, paper).catch(() => {});
   return getProject(projectId)?.papers.find((p) => p.id === paper.id) ?? paper;
 }
@@ -321,7 +322,7 @@ function gapText(project: Project, paper: Paper): { text: string; basis: "fullte
 }
 
 /** Fetch open full texts for the given papers, a few at a time. Failures are skipped. */
-async function prefetchFullTexts(projectId: string, papers: Paper[], onProgress?: (done: number, total: number) => void) {
+export async function prefetchFullTexts(projectId: string, papers: Paper[], onProgress?: (done: number, total: number) => void) {
   const todo = papers.filter((p) => !getProject(projectId)?.fulltext[p.id] && canFetchFullText(p));
   if (!todo.length) return;
   let next = 0;

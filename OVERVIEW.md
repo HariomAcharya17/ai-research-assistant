@@ -98,6 +98,22 @@ Pick two or more papers. The app returns:
 - **Author-stated limitations,** each with an exact quote. The server checks every quote word for word against the paper text and removes quotes that do not match.
 - **AI-suggested questions,** shown separately and labelled as AI suggestions.
 
+### 6a. Deep gap analysis (`/api/deep/*`)
+
+| Step | Who does it |
+| --- | --- |
+| 1. Copy the tables from the paper's arXiv or PubMed Central page | code (`src/lib/tables.ts`) |
+| 2. Say what each column measures; answer nine review questions with quotes | AI, quotes checked word for word |
+| 3. Line up values and find conflicts, thin margins, missing spreads and comparisons | code (`src/lib/deep.ts`) |
+| 4. Propose gaps, each tied to numbered evidence | two AI models from different makers |
+| 5. Search for papers that already answered each gap, including papers that cite the chosen ones | code (`src/lib/server/hunt.ts`) |
+| 6. Try to prove each gap wrong | two AI reviewers; "answered" needs a real quote |
+| 7. Design an experiment for each survivor | AI, labelled as a proposal and prediction |
+
+Rules that protect the numbers: a value that cannot belong to its measure removes the whole column; a split counts only when the table names it; an error rate is turned into accuracy (100 minus error) and nothing else is converted; measures with different names are never merged. The user's idea and draft are not sent in this analysis, only text from the papers.
+
+`src/lib/deep-run.ts` runs the steps and saves after each one.
+
 ### 7. References (`/api/cite`)
 
 Add papers to the reference list from the Papers tab. Citations are formatted from the official DOI record (Crossref/DataCite) and marked **verified**. Papers without a DOI are formatted from search data and marked **unverified**. Styles: APA, IEEE, MLA, Chicago, Harvard, Vancouver, plus BibTeX export.
@@ -175,7 +191,7 @@ Anything without a source is shown as unconfirmed.
 | Ranking | keyword (BM25) | AI rubric score with reasons |
 | Full text and uploads | yes | yes |
 | Paper explanation | no | yes |
-| Research gaps | no | yes |
+| Research gaps, deep gap analysis | no | yes |
 | Citations | yes | yes |
 | Draft similarity check | yes | yes |
 | AI writing check | yes (in browser) | yes |
@@ -184,7 +200,7 @@ Anything without a source is shown as unconfirmed.
 
 ## How the AI is kept honest
 
-- The AI uses Groq's free tier (`gpt-oss-120b`, `gpt-oss-20b`, `qwen3-32b`). If one model is busy, the next one is tried.
+- The AI uses Groq's free tier (`gpt-oss-120b`, `gpt-oss-20b`, `qwen3.8-27b`) and, for the deep analysis, free OpenRouter models when a key is set. If one model is busy, the next one is tried.
 - Every AI answer must match a fixed schema, or it is retried.
 - Summary links to passages that don't exist are removed on the server.
 - Gap quotes that do not appear in the paper are removed on the server.
@@ -195,7 +211,7 @@ Anything without a source is shown as unconfirmed.
 
 ```
 src/app/api/            One route per step: plan, search, rank, fulltext, explain,
-                        gaps, cite, write, draft, status
+                        gaps, deep, cite, write, draft, status
 src/lib/server/sources/ One adapter per scholarly source, plus merging
 src/lib/server/         Groq client, full-text finder, request checks and rate limit
 src/lib/client/         Browser store, research pipeline, file reading

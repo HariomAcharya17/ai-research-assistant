@@ -81,7 +81,7 @@ export function samePaper(a: { title: string; authors: string[] }, b: { title: s
   return b.authors.some((n) => names.has(surname(n)));
 }
 
-async function fromArxiv(title: string, authors: string[]): Promise<string | undefined> {
+export async function fromArxiv(title: string, authors: string[]): Promise<string | undefined> {
   const q = normalize(title).replace(/-/g, " ");
   if (q.length < 15 || !authors.length) return undefined;
   const feed = xml.parse(

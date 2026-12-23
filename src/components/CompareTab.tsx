@@ -6,6 +6,7 @@ import { authorLine } from "@/lib/cite";
 import { comparePapers } from "@/lib/client/research";
 import type { Project } from "@/lib/client/store";
 import { COMPARE_DIMENSIONS, type Paper } from "@/lib/types";
+import { ResultsMatrix } from "./ResultsMatrix";
 import { AiOff, Badge, Button, Callout, Card, cn } from "./ui";
 
 const MAX = 4;
@@ -37,7 +38,7 @@ export function CompareTab({
   project: Project;
   ai: boolean;
   onOpen: (id: string) => void;
-  onTab?: (t: "papers" | "refs" | "draft") => void;
+  onTab?: (t: "papers" | "refs" | "draft" | "gaps") => void;
 }) {
   const usable = useMemo(() => project.papers.filter((p) => p.abstract || project.fulltext[p.id]), [project.papers, project.fulltext]);
   const byId = useMemo(() => new Map(project.papers.map((p) => [p.id, p])), [project.papers]);
@@ -220,6 +221,9 @@ export function CompareTab({
           )}
         </>
       )}
+      <div className="border-t border-border pt-8">
+        <ResultsMatrix project={project} onOpen={onOpen} onRun={() => onTab?.("gaps")} />
+      </div>
     </div>
   );
 }

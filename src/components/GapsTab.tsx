@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { authorLine } from "@/lib/cite";
 import { findGaps } from "@/lib/client/research";
 import type { Project } from "@/lib/client/store";
+import { DeepGaps } from "./DeepGaps";
 import { AiOff, Badge, Button, Callout, Card, cn } from "./ui";
 
 export function GapsTab({
@@ -16,7 +17,7 @@ export function GapsTab({
   project: Project;
   ai: boolean;
   onOpen: (id: string) => void;
-  onTab?: (t: "papers" | "refs" | "draft") => void;
+  onTab?: (t: "papers" | "refs" | "draft" | "compare") => void;
 }) {
   const usable = useMemo(
     () => project.papers.filter((p) => p.abstract || project.fulltext[p.id]),
@@ -63,6 +64,11 @@ export function GapsTab({
 
   return (
     <div className="space-y-6">
+      <DeepGaps project={project} onOpen={onOpen} onResults={() => onTab?.("compare")} />
+      <div className="border-t border-border pt-8">
+        <h3 className="font-serif text-[22px]">Quick gap check</h3>
+        <p className="mt-1 text-[13.5px] text-muted">One fast AI pass over up to 12 papers: the limits their authors admit, and questions to explore.</p>
+      </div>
       {showPicker ? (
         <Card className="p-4 sm:p-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">

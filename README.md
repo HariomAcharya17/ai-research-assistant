@@ -24,6 +24,8 @@ Everything it uses is free: open scholarly APIs, Groq's free AI tier and Vercel'
 - **Rank related papers.** Results are first scored with BM25 keyword overlap. Then an AI rates the top 24 against your idea on a fixed 0–100 rubric and gives a one-line reason for each match. The UI calls this a relevance ranking and shows the rubric. It is not presented as a measured similarity percentage.
 - **Read and explain papers.** The app finds a legal full text automatically. It tries structured PubMed Central XML, the open-access PDF and the arXiv version side by side, then OpenAlex's open-access locations, the publisher's landing page (following its `citation_pdf_url` tag) and (optionally) Unpaywall. If no open copy can be read, the summary uses the abstract and says so. The text is split into numbered passages by section and page. You can also upload a PDF you have access to. A file is used only if its title and authors match the paper, because open-access indexes sometimes link the wrong file. The summary covers the research question, methods, findings, contributions, conclusions and author-stated limitations. Points the AI inferred are listed separately with their reasoning, and a number that is not in the cited passage gets a warning. Every point links to the passage it came from, and links to passages that don't exist are dropped on the server.
 - **Identify research gaps.** Limitations the authors state are shown with an exact quote, which the server checks word for word against the paper text; quotes that don't match are removed. Open-access full texts of the chosen papers are fetched first, since limitations are rarely stated in abstracts. AI-suggested follow-up questions are shown separately and labelled as AI suggestions.
+- **Deep gap analysis.** Takes 2 to 6 papers and looks for loopholes the way a reviewer does. Code copies every value from the papers' own web tables, then lines up the numbers and reports conflicts, thin margins, missing spreads and missing comparisons. AI reads each paper against the same nine review questions, proposes gaps, and names the evidence for each. The app then searches for work that already answered each gap, and two reviewers from different model families try to prove it wrong. Surviving gaps come with an experiment to settle them; its expected outcomes are labelled as predictions. The run is saved after every step and can be continued.
+- **Model values, side by side.** Groups the copied values by dataset and measure, with the split, the spread and a link to the source table. It warns when the split differs or is not stated.
 - **Critical analysis.** Looks for weak points in sample size, data and bias, assumptions, generalisability, reproducibility and open questions. Each point needs a quote that the server finds word for word in the paper, and a second AI reading must agree that the quote proves the point. "Not reported" is allowed only for shared code, statistical uncertainty, sample size justification and ethics approval, after searching the whole loaded text for them. Anything else is dropped, and the number dropped is shown.
 - **Compare papers.** Puts 2 to 4 papers side by side by aim, methods, data, results and limitations. Every entry rests on a checked quote; when the AI's wording goes further than the quote, the quote is shown instead. Agreements and contradictions need checked quotes from at least two papers. Possible research gaps are worded as questions and labelled as AI output.
 - **Legal open copies.** For papers with no open copy in the search results, the app looks for one through OpenAlex, arXiv and (optionally) Unpaywall, and says which version it is. If there is none, it says the paper is paywalled, or that access is unconfirmed, and what was checked. It never links to unauthorised copies. arXiv links attached to a published paper are confirmed with arXiv, and wrong ones are removed.
@@ -41,7 +43,7 @@ Everything it uses is free: open scholarly APIs, Groq's free AI tier and Vercel'
 - Tailwind CSS v4, Motion, lucide-react and sonner
 - Zustand with IndexedDB persistence (idb-keyval), so all user data stays in the browser
 - Zod for request validation and structured AI output
-- Groq (`openai/gpt-oss-120b` and `gpt-oss-20b`, with fallbacks) for AI features
+- Groq (`openai/gpt-oss-120b`, `gpt-oss-20b` and `qwen/qwen3.8-27b`) for AI features, and optionally free OpenRouter models for the deep analysis
 - Transformers.js (ONNX Runtime Web) for the in-browser AI writing detectors
 - unpdf for PDF text (on the server for open-access PDFs, in the browser for uploads), mammoth for DOCX, and diff for revision views
 - Vitest for unit tests
@@ -82,7 +84,7 @@ Other scripts: `npm test`, `npm run lint`, `npm run build`.
 
 ```
 src/
-  app/api/        plan, search, rank, fulltext, access, explain, critique, compare, gaps, cite, write, draft, venues, journals, status
+  app/api/        plan, search, rank, fulltext, access, explain, critique, compare, gaps, deep, cite, write, draft, venues, journals, status
   components/     App shell, Home, ProjectView and the workspace tabs
   lib/server/     Groq client, full-text finder, request helpers
   lib/server/sources/  One adapter per scholarly source, merging and the source registry
@@ -98,5 +100,8 @@ src/
 - Checks lower the risk of wrong AI output but cannot remove it. Critical analysis and comparison are AI-generated: open the quoted passage before you rely on a point.
 - Conference dates and formats change, and most events do not list a format. Confirm them on the official website. The conference list covers computing.
 - Groq's free tier also has a daily request limit per model. A critical analysis or comparison uses two requests.
+- A deep gap analysis takes several minutes and many AI requests. Groq's free plan allows 200,000 tokens a day for its largest model, shared by everyone who uses the site, so about three runs can use up a day. It stops with its progress saved.
+- "No answer found" in the deep analysis means none in the papers searched, whose abstracts were read. It does not prove that nobody has done the work.
+- Values are copied by code, but AI labels which dataset and measure a column shows, so a label can be wrong. Exact tables need a web version on arXiv or PubMed Central.
 - The similarity check only sees the sources loaded in the project. It does not search the web or student-paper databases.
 - The AI writing check is an estimate. Formal human writing is sometimes flagged, heavily rewritten AI text can pass, and it is reliable only for English.

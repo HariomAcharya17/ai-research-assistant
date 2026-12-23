@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import { del, get, set } from "idb-keyval";
+import type { DeepAnalysis } from "@/lib/deep-run";
 import type { AccessReport, AuthorMatch, CitationStyle, Comparison, Critique, Gaps, LookupQuery, Paper, Passage, SearchFilters, SourceId, Summary } from "@/lib/types";
 
 // Everything lives in the browser (IndexedDB). No account, no server database.
@@ -44,6 +45,7 @@ export interface Project {
   gaps?: Gaps;
   critiques?: Record<string, Critique>;
   comparison?: Comparison;
+  deep?: DeepAnalysis;
   /** Legal open copies looked up for papers that search listed as not open. */
   access?: Record<string, AccessReport>;
   refs: string[];

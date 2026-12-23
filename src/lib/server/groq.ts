@@ -7,14 +7,16 @@ import { z } from "zod";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 
 const TIERS = {
-  smart: [process.env.GROQ_SMART_MODEL, "openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3-32b"],
-  fast: [process.env.GROQ_FAST_MODEL, "openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3-32b"],
+  smart: [process.env.GROQ_SMART_MODEL, "openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
+  fast: [process.env.GROQ_FAST_MODEL, "openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"],
 };
 
 export class AIError extends Error {
   constructor(
     message: string,
     public status = 502,
+    /** Seconds until a free limit resets, when the provider says so. */
+    public retryAfter?: number,
   ) {
     super(message);
   }
@@ -33,13 +35,13 @@ interface AIJsonOptions<T extends z.ZodType> {
   temperature?: number;
 }
 
-function jsonSchemaFor(schema: z.ZodType) {
+export function jsonSchemaFor(schema: z.ZodType) {
   const js = z.toJSONSchema(schema) as Record<string, unknown>;
   delete js.$schema;
   return js;
 }
 
-function extractJSON(text: string): unknown {
+export function extractJSON(text: string): unknown {
   const trimmed = text.trim();
   try {
     return JSON.parse(trimmed);
